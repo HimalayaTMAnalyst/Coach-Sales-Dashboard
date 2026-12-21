@@ -1,0 +1,13 @@
+/node_modules
+/.next/
+/out/
+next-env.d.ts
+*.tsbuildinfo
+.env*
+!.env.example
+/data/db.json
+/data/
+/.vercel/
+# Internal requirements doc — kept out of the (public) repo
+/PRD*.md
+/.vscode/

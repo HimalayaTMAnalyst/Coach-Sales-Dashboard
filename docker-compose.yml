@@ -1,0 +1,41 @@
+name: sales-coaching-monitor
+
+services:
+  app:
+    image: sales-coaching-monitor:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?set DEMO_PASSWORD in .env}
+      # Login-page demo buttons + password hint. Keep false on any public URL.
+      SHOW_DEMO_ACCOUNTS: ${SHOW_DEMO_ACCOUNTS:-false}
+      CRON_SECRET: ${CRON_SECRET:-}
+      DEMO_TODAY: ${DEMO_TODAY:-}
+      DEMO_AUTO_RESEED: ${DEMO_AUTO_RESEED:-true}
+      TZ: Asia/Jakarta
+      # true = allow login over plain http (localhost / LAN testing). Set false behind HTTPS.
+      INSECURE_COOKIES: ${INSECURE_COOKIES:-true}
+    volumes:
+      - app_data:/app/data
+    mem_limit: 512m
+
+  # Public HTTPS link via Cloudflare Quick Tunnel (no router / firewall changes).
+  # Start:  docker compose --profile public up -d
+  # URL:    docker compose logs tunnel | grep trycloudflare.com
+  # Stop:   docker compose stop tunnel
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["public"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://app:3000
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  app_data:
