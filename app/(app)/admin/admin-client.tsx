@@ -133,32 +133,110 @@ export function JobControls() {
   </div>;
 }
 
-/** DMA (Fabric) connection status + manual sync. Only key names are shown, never values. */
-export function DmaControls({ missing, status }: { missing: string[]; status: { lastAttempt?: string; ok?: boolean; error?: string; maxDate?: string | null; syncedAt?: string; rows?: number } }) {
+type DmaConn = {
+  missing: string[];
+  mode: 'delegated' | 'service' | null;
+  servicePrincipal: boolean;
+  auth: { connected: true; account: string; connectedAt: string; updatedAt: string; lastError?: string } | { connected: false };
+};
+type DeviceCode = { userCode: string; verificationUri: string; expiresAt: string; interval: number };
+
+/** DMA (Fabric) connection: Microsoft login (device code, like the Sales Dashboard) + status + manual sync. No secrets reach the browser. */
+export function DmaControls({ conn, status }: { conn: DmaConn; status: { lastAttempt?: string; ok?: boolean; error?: string; maxDate?: string | null; syncedAt?: string; rows?: number } }) {
   const router = useRouter();
   const { toast } = useRuntime();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [device, setDevice] = useState<DeviceCode | null>(null);
   const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }) : '—');
-  async function sync() {
-    setBusy(true);
+
+  async function auth(step: 'start' | 'poll' | 'disconnect') {
+    const res = await fetch('/api/dma/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error ?? 'Gagal');
+    return data;
+  }
+
+  async function sync(label = 'Sync') {
+    setBusy('sync');
     const res = await fetch('/api/dma/sync', { method: 'POST' });
     const data = await res.json().catch(() => ({}));
-    setBusy(false);
-    toast(res.ok ? `DMA tersinkron s/d ${data.maxDate ?? '—'}` : data.error ?? 'Sync gagal', !res.ok);
+    setBusy(null);
+    toast(res.ok ? `DMA tersinkron s/d ${data.maxDate ?? '—'}` : data.error ?? `${label} gagal`, !res.ok);
     router.refresh();
   }
+
+  async function connect() {
+    setBusy('connect');
+    try {
+      const code = (await auth('start')) as DeviceCode;
+      setDevice(code);
+      setBusy(null);
+      const until = Date.parse(code.expiresAt);
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, code.interval * 1000));
+        const r = await auth('poll');
+        if (r.status === 'pending') continue;
+        setDevice(null);
+        if (r.status === 'connected') {
+          toast(`Terhubung sebagai ${r.account || 'akun Microsoft'}`);
+          await sync('Sync pertama');
+        } else toast(r.error ?? (r.status === 'expired' ? 'Kode login kedaluwarsa, coba lagi.' : 'Login dibatalkan.'), true);
+        return;
+      }
+      setDevice(null);
+      toast('Kode login kedaluwarsa, coba lagi.', true);
+    } catch (e) {
+      setDevice(null);
+      setBusy(null);
+      toast(e instanceof Error ? e.message : 'Login Microsoft gagal', true);
+    }
+  }
+
+  async function disconnect() {
+    if (!confirm('Putuskan akun Microsoft? Sync DMA berhenti sampai dihubungkan lagi.')) return;
+    setBusy('disconnect');
+    try { await auth('disconnect'); toast('Akun Microsoft diputus'); } catch (e) { toast(e instanceof Error ? e.message : 'Gagal', true); }
+    setBusy(null);
+    router.refresh();
+  }
+
+  const a = conn.auth;
+  const ready = conn.missing.length === 0 && conn.mode !== null;
   return <div style={{ display: 'grid', gap: 10 }}>
-    {missing.length > 0
-      ? <div className="error-box" style={{ marginTop: 0 }}>Belum terhubung. Isi environment variable: {missing.map((k) => <code key={k} style={{ marginRight: 6 }}>{k}</code>)}</div>
-      : <p className="panel-note" style={{ marginTop: 0 }}><span className="status on_track">✓ Kredensial terisi</span></p>}
+    {conn.missing.length > 0 && <div className="error-box" style={{ marginTop: 0 }}>Isi environment variable: {conn.missing.map((k) => <code key={k} style={{ marginRight: 6 }}>{k}</code>)}</div>}
+
     <div className="list">
+      <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}>
+        <span>Login Fabric</span>
+        <b>{a.connected
+          ? <span className="status on_track">✓ {a.account}</span>
+          : conn.servicePrincipal ? <span className="status at_risk">Service principal</span> : <span className="status off_track">Belum terhubung</span>}</b>
+      </div>
+      {a.connected && <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Dihubungkan</span><b>{when(a.connectedAt)}</b></div>}
       <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Data DMA s/d</span><b>{status.maxDate ?? '—'}</b></div>
       <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Sync terakhir berhasil</span><b>{when(status.syncedAt)}</b></div>
       <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Percobaan terakhir</span><b>{when(status.lastAttempt)} {status.lastAttempt ? (status.ok ? '✓' : '✗') : ''}</b></div>
       <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Baris agregat</span><b>{status.rows ?? 0}</b></div>
     </div>
-    {status.error && <div className="error-box" style={{ marginTop: 0 }}>{status.error}</div>}
-    <button className="btn primary" disabled={busy || missing.length > 0} onClick={sync}>{busy ? <LoaderCircle className="spin" /> : <Play />}Sync DMA sekarang</button>
-    <p className="panel-note">Otomatis setiap hari 06.00 WIB (bersama alert job).</p>
+    {a.connected && a.lastError && <div className="error-box" style={{ marginTop: 0 }}>{a.lastError}</div>}
+    {status.error && !status.ok && <div className="error-box" style={{ marginTop: 0 }}>{status.error}</div>}
+
+    {device && <div className="device-code" role="status">
+      <p>1. Buka <a href={device.verificationUri} target="_blank" rel="noreferrer">{device.verificationUri.replace(/^https?:\/\//, '')}</a> · 2. Masukkan kode:</p>
+      <div className="device-code-value">
+        <code>{device.userCode}</code>
+        <button className="btn sm" type="button" onClick={() => { navigator.clipboard?.writeText(device.userCode); toast('Kode disalin'); }}>Salin</button>
+      </div>
+      <p className="panel-note"><LoaderCircle className="spin" style={{ width: 14, height: 14, verticalAlign: -2 }} /> Menunggu login dengan akun kantor yang punya akses ke Fabric DMA…</p>
+    </div>}
+
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {!device && <button className={a.connected ? 'btn' : 'btn primary'} disabled={Boolean(busy)} onClick={connect}>
+        {busy === 'connect' ? <LoaderCircle className="spin" /> : null}{a.connected ? 'Ganti akun Microsoft' : 'Hubungkan akun Microsoft'}
+      </button>}
+      <button className={a.connected ? 'btn primary' : 'btn'} disabled={Boolean(busy) || Boolean(device) || !ready} onClick={() => sync()}>{busy === 'sync' ? <LoaderCircle className="spin" /> : <Play />}Sync DMA sekarang</button>
+      {a.connected && <button className="btn danger" disabled={Boolean(busy)} onClick={disconnect}>Putuskan</button>}
+    </div>
+    <p className="panel-note">Login memakai akun Microsoft pribadi yang sudah punya akses Fabric (cara yang sama dengan Sales Dashboard); token disimpan terenkripsi di server. Sync otomatis setiap hari 06.00 WIB. Login perlu diulang jika password berganti atau 90 hari tidak dipakai.</p>
   </div>;
 }

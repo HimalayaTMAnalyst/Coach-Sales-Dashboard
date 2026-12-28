@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb, loadDma } from '@/lib/store.ts';
-import { dmaMissingEnv } from '@/lib/dma.ts';
+import { dmaAuth } from '@/lib/dma.ts';
 import { can } from '@/lib/permissions.ts';
 import { daysInPeriod, fmtPeriod, periodOf } from '@/lib/dates.ts';
 import { isWorkingDay, workingDays } from '@/lib/kpi.ts';
@@ -15,6 +15,7 @@ export default async function AdminPage() {
   const db = await loadDb();
   const period = periodOf(db.dataAsOf);
   const dma = await loadDma();
+  const dmaConn = await dmaAuth();
   const days = daysInPeriod(period).map((d) => ({ date: d, working: isWorkingDay(d, db.calendar), holiday: db.calendar.holidays.includes(d) }));
   return <div className="page">
     <div className="hero-row"><div><p className="section-kicker">Admin · Trade Marketing</p><h2>Master data, target & threshold</h2>
@@ -30,7 +31,7 @@ export default async function AdminPage() {
     </div>
 
     <Panel className="mt" id="dma" title="Koneksi DMA (Microsoft Fabric)" sub="Secondary sales yang sama dengan Himalaya Sales Dashboard · tabel analytics.secondary_dma_sales">
-      <DmaControls missing={dmaMissingEnv()} status={{ lastAttempt: dma.lastAttempt, ok: dma.ok, error: dma.error, maxDate: dma.snapshot?.maxDate, syncedAt: dma.snapshot?.syncedAt, rows: (dma.snapshot?.daily.length ?? 0) + (dma.snapshot?.monthly.length ?? 0) }} />
+      <DmaControls conn={{ missing: dmaConn.missing, mode: dmaConn.mode, servicePrincipal: dmaConn.servicePrincipal, auth: dmaConn.auth }} status={{ lastAttempt: dma.lastAttempt, ok: dma.ok, error: dma.error, maxDate: dma.snapshot?.maxDate, syncedAt: dma.snapshot?.syncedAt, rows: (dma.snapshot?.daily.length ?? 0) + (dma.snapshot?.monthly.length ?? 0) }} />
     </Panel>
 
     <div className="grid-2 even">

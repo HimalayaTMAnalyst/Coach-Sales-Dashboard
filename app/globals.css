@@ -504,6 +504,13 @@ input[type='range'] { width: 100%; accent-color: var(--green); }
 .outlet-card .meta .ok { color: #17633f; }
 .outlet-card .meta em { font-style: normal; font-weight: 700; color: var(--amber-ink); }
 
+/* DMA Microsoft device-code login */
+.device-code { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; background: var(--green-soft); display: grid; gap: 8px; }
+.device-code p { margin: 0; }
+.device-code a { color: var(--green); font-weight: 600; }
+.device-code-value { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.device-code-value code { font-size: 26px; font-weight: 700; letter-spacing: .12em; padding: 6px 12px; border-radius: 10px; background: #fff; border: 1px dashed var(--line); }
+
 @media (max-width: 1180px) {
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .drill-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) repeat(2, minmax(70px, auto)) auto; }

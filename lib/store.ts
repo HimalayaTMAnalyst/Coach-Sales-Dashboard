@@ -7,7 +7,7 @@ import 'server-only';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cache } from 'react';
-import type { AuditEntry, Database, DmaStore } from './types.ts';
+import type { AuditEntry, Database, DmaStore, FabricAuthStore } from './types.ts';
 import { SCHEMA_VERSION } from './types.ts';
 import { buildSeed } from './seed.ts';
 import { periodOf, today } from './dates.ts';
@@ -196,6 +196,29 @@ export async function saveDma(store: DmaStore): Promise<void> {
   else {
     fs.mkdirSync(path.dirname(DMA_FILE), { recursive: true });
     fs.writeFileSync(DMA_FILE, raw);
+  }
+}
+
+// ---------- Fabric delegated login (encrypted refresh token; separate key / file) ----------
+const FABRIC_AUTH_FILE = path.join(process.cwd(), 'data', 'fabric-auth.json');
+
+export async function loadFabricAuth(): Promise<FabricAuthStore> {
+  const r = kv();
+  try {
+    const raw = r ? await r.get<string>(KEY('fabric-auth')) : fs.existsSync(FABRIC_AUTH_FILE) ? fs.readFileSync(FABRIC_AUTH_FILE, 'utf8') : null;
+    return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) as FabricAuthStore : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveFabricAuth(store: FabricAuthStore): Promise<void> {
+  const r = kv();
+  const raw = JSON.stringify(store);
+  if (r) await r.set(KEY('fabric-auth'), raw);
+  else {
+    fs.mkdirSync(path.dirname(FABRIC_AUTH_FILE), { recursive: true });
+    fs.writeFileSync(FABRIC_AUTH_FILE, raw, { mode: 0o600 });
   }
 }
 

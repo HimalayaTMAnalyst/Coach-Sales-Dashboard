@@ -35,18 +35,22 @@ Daftar semua key yang harus ada di **Vercel → Project `coach-sales-himalaya` �
 | `FABRIC_SQL_HOST` | Sama dengan `FABRIC_SQL_HOST` di `.env.local` **Himalaya Sales Dashboard** (SQL endpoint Fabric, `….datawarehouse.fabric.microsoft.com`). |
 | `FABRIC_DATABASE` | Sama dengan `FABRIC_DATABASE` di `.env.local` Sales Dashboard. |
 | `FABRIC_DMA_TABLE` | `analytics.secondary_dma_sales` (sama dengan Sales Dashboard). |
-| `FABRIC_TENANT_ID` | App Entra **OCR Extraction** → *Directory (tenant) ID* (= `DMA_SOD_GRAPH_TENANT_ID` Sales Dashboard). |
-| `FABRIC_CLIENT_ID` | App Entra **OCR Extraction** → *Application (client) ID* (= `DMA_SOD_GRAPH_CLIENT_ID`). |
-| `FABRIC_CLIENT_SECRET` | App Entra **OCR Extraction** → *client secret value* (= `DMA_SOD_GRAPH_CLIENT_SECRET`). **Kedaluwarsa 11-08-2028** — perbarui sebelum tanggal itu. |
+| `FABRIC_TENANT_ID` | Directory (tenant) ID Himalaya (= `DMA_SOD_GRAPH_TENANT_ID` Sales Dashboard). |
+| `FABRIC_CLIENT_ID` | *Opsional* — app Entra **OCR Extraction** → Application (client) ID. Cadangan bila login akun Microsoft tidak dipakai. |
+| `FABRIC_CLIENT_SECRET` | *Opsional* — client secret OCR Extraction. **Kedaluwarsa 11-08-2028.** |
+| `FABRIC_TOKEN_ENCRYPTION_KEY` | *Opsional* — 32 byte base64. Kosong = kunci diturunkan dari `SESSION_SECRET`. |
 
-Prasyarat di sisi IT / admin Fabric (tanpa ini sync gagal dengan *"requested resource was not found"*):
+### Cara login ke Fabric (dipakai: akun Microsoft, sama seperti Sales Dashboard)
 
-1. Fabric Admin portal → Tenant settings → aktifkan **Service principals can use Fabric APIs** (untuk app ini / grupnya).
-2. Workspace Fabric tempat data DMA → **Manage access** → tambahkan app **OCR Extraction** sebagai **Viewer**.
+1. Login app sebagai `tm` → **Admin → Koneksi DMA → Hubungkan akun Microsoft**.
+2. Buka `microsoft.com/devicelogin`, masukkan kode yang tampil, login dengan akun kantor yang **sudah bisa membuka data DMA di Fabric**.
+3. App otomatis menjalankan sync pertama. Selanjutnya sync harian 06.00 WIB memakai login itu (token terenkripsi di Redis).
 
-Cek: Admin → panel *Koneksi DMA* → **Sync DMA sekarang**. Jika key belum lengkap, panel menampilkan nama key yang kosong.
+Login perlu diulang bila password akun berganti, akun dinonaktifkan, atau 90 hari tanpa sync. Panel Admin menampilkan pesan bila ini terjadi.
+Bila akun Microsoft terhubung, login itu yang dipakai; service principal (OCR Extraction) hanya cadangan dan baru bisa jalan setelah IT
+memberinya akses **Viewer** di workspace Fabric + mengaktifkan *Service principals can use Fabric APIs*.
 
 ## Tidak dipakai di Vercel
 
 `INSECURE_COOKIES`, `APP_PORT` hanya untuk Docker/lokal. `NODE_ENV` dan `VERCEL` diisi otomatis oleh Vercel.
-Key Sales Dashboard lainnya (`PG*`, `REDIS_URL`, `FABRIC_TOKEN_ENCRYPTION_KEY`, `DMA_SOLID_*`, `TEAMS_WEBHOOK_URL`, dll.) **tidak diperlukan** di app ini.
+Key Sales Dashboard lainnya (`PG*`, `REDIS_URL`, `DMA_SOLID_*`, `TEAMS_WEBHOOK_URL`, dll.) **tidak diperlukan** di app ini.

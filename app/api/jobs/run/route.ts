@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   const me = viaCron ? null : await currentUser();
   if (!viaCron && !(me && can.admin(me))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   // DMA (Fabric) first, so the day's numbers are fresh; a failure is recorded and doesn't block the alerts.
-  const dma = dmaConfigured() ? await syncDma() : null;
+  const dma = (await dmaConfigured()) ? await syncDma() : null;
   const created = await mutateDb((db) => {
     const n = runAlerts(db, today());
     db.lastAlertRun = today();

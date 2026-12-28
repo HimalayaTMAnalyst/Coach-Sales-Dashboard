@@ -228,3 +228,13 @@ export interface DmaDaily { date: string; region: string; branch: string; channe
 export interface DmaMonthly { period: string; region: string; channel: string; category: string; net: number }
 export interface DmaSnapshot { syncedAt: string; table: string; maxDate: string | null; daily: DmaDaily[]; monthly: DmaMonthly[] }
 export interface DmaStore { snapshot: DmaSnapshot | null; lastAttempt?: string; ok?: boolean; error?: string }
+/** Sealed secret (AES-256-GCM); only the server can open it. */
+export interface Sealed { ciphertext: string; iv: string }
+/**
+ * Delegated Fabric login (same approach as the Sales Dashboard): a Trade Marketing user signs in with their own
+ * Microsoft account via device code; the rotated refresh token is kept encrypted. Never sent to the browser.
+ */
+export interface FabricAuthStore {
+  credential?: Sealed & { account: string; tenantId: string; connectedAt: string; updatedAt: string; connectedBy: string; lastError?: string };
+  pending?: Sealed & { userCode: string; verificationUri: string; expiresAt: string; interval: number; startedBy: string };
+}

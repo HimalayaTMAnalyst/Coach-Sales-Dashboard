@@ -1,17 +1,15 @@
 // DMA secondary sales from Microsoft Fabric — the same warehouse table the Himalaya Sales Dashboard syncs
-// (analytics.secondary_dma_sales, CPD OTC rows). Read-only, service-principal auth, aggregated in SQL so
+// (analytics.secondary_dma_sales, CPD OTC rows). Read-only; signs in with a delegated Microsoft login or a service principal; aggregated in SQL so
 // only a few thousand rows come back: daily per region × branch × channel for the current and previous month,
 // and monthly per region × channel × category for 13 months (MoM / YoY).
 import 'server-only';
 import { Connection, Request } from 'tedious';
 import type { DmaDaily, DmaMonthly, DmaSnapshot, DmaStore } from './types.ts';
-import { loadDma, saveDma } from './store.ts';
+import { loadDma, loadFabricAuth, saveDma } from './store.ts';
+import { delegatedAccessToken, fabricAuthStatus } from './fabric-auth.ts';
 
 const SQL_SCOPE = 'https://database.windows.net/.default';
 const CPD = "UPPER(LTRIM(RTRIM(performance_flag))) = 'CPD OTC'";
-
-/** Environment variables the connector needs (values never leave the server). */
-export const DMA_ENV = ['FABRIC_SQL_HOST', 'FABRIC_DATABASE', 'FABRIC_TENANT_ID', 'FABRIC_CLIENT_ID', 'FABRIC_CLIENT_SECRET'] as const;
 
 export function dmaSettings() {
   const env = process.env;
@@ -25,15 +23,26 @@ export function dmaSettings() {
   };
 }
 
-export function dmaMissingEnv(): string[] {
+export type DmaMode = 'delegated' | 'service' | null;
+
+/**
+ * How the connector signs in. Delegated (a Trade Marketing user's own Microsoft login, like the Sales Dashboard)
+ * wins when connected; otherwise the service principal from FABRIC_CLIENT_ID / FABRIC_CLIENT_SECRET.
+ */
+export async function dmaAuth() {
   const s = dmaSettings();
-  const value: Record<(typeof DMA_ENV)[number], string> = {
-    FABRIC_SQL_HOST: s.host, FABRIC_DATABASE: s.database, FABRIC_TENANT_ID: s.tenantId, FABRIC_CLIENT_ID: s.clientId, FABRIC_CLIENT_SECRET: s.clientSecret,
-  };
-  return DMA_ENV.filter((k) => !value[k]);
+  const missing = [
+    !s.host && 'FABRIC_SQL_HOST',
+    !s.database && 'FABRIC_DATABASE',
+    !s.tenantId && 'FABRIC_TENANT_ID',
+  ].filter(Boolean) as string[];
+  const auth = fabricAuthStatus(await loadFabricAuth());
+  const servicePrincipal = Boolean(s.clientId && s.clientSecret);
+  const mode: DmaMode = auth.connected ? 'delegated' : servicePrincipal ? 'service' : null;
+  return { missing, mode, servicePrincipal, auth, ready: missing.length === 0 && mode !== null };
 }
 
-export const dmaConfigured = () => dmaMissingEnv().length === 0;
+export const dmaConfigured = async () => (await dmaAuth()).ready;
 
 /** `schema.table` only, bracket-quoted — the name is interpolated into SELECTs. */
 function tableName(value: string) {
@@ -41,7 +50,7 @@ function tableName(value: string) {
   return value.split('.').map((p) => `[${p}]`).join('.');
 }
 
-async function accessToken(): Promise<string> {
+async function servicePrincipalToken(): Promise<string> {
   const s = dmaSettings();
   const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(s.tenantId)}/oauth2/v2.0/token`, {
     method: 'POST',
@@ -53,6 +62,10 @@ async function accessToken(): Promise<string> {
     throw new Error(`Login Entra ID gagal (${res.status}): ${body.error ?? ''} ${(body.error_description ?? '').split('\n')[0]}`.trim());
   }
   return body.access_token;
+}
+
+async function accessToken(mode: DmaMode): Promise<string> {
+  return mode === 'delegated' ? delegatedAccessToken() : servicePrincipalToken();
 }
 
 type Row = Record<string, string | number | null>;
@@ -104,13 +117,13 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0)) || 0;
 const txt = (v: unknown, fallback = '') => String(v ?? '').trim() || fallback;
 
-export async function fetchDmaSnapshot(): Promise<DmaSnapshot> {
+export async function fetchDmaSnapshot(mode: DmaMode): Promise<DmaSnapshot> {
   const s = dmaSettings();
   const table = tableName(s.table);
-  const token = await accessToken();
+  const token = await accessToken(mode);
   return withConnection(token, async (query) => {
     const cols = await query(`SELECT LOWER(c.name) AS name FROM sys.columns c WHERE c.object_id = OBJECT_ID('${s.table.replace(/'/g, '')}')`);
-    if (!cols.length) throw new Error(`Tabel ${s.table} tidak ditemukan atau service principal tidak punya akses baca.`);
+    if (!cols.length) throw new Error(`Tabel ${s.table} tidak ditemukan atau akun tidak punya akses baca.`);
     const c = pickColumns(new Set(cols.map((r) => String(r.name))));
     const valid = `${CPD} AND [date] IS NOT NULL AND ${c.dbp} IS NOT NULL`;
     const [{ max_date }] = await query(`SELECT CONVERT(varchar(10), MAX([date]), 23) AS max_date FROM ${table} WHERE ${valid}`);
@@ -144,13 +157,15 @@ export async function fetchDmaSnapshot(): Promise<DmaSnapshot> {
 export async function syncDma(): Promise<DmaStore> {
   const store = await loadDma();
   const lastAttempt = new Date().toISOString();
-  if (!dmaConfigured()) {
-    const next = { ...store, lastAttempt, ok: false, error: `Belum dikonfigurasi: ${dmaMissingEnv().join(', ')}` };
+  const auth = await dmaAuth();
+  if (!auth.ready) {
+    const what = [...auth.missing, ...(auth.mode ? [] : ['login akun Microsoft (Admin → Hubungkan)'])];
+    const next = { ...store, lastAttempt, ok: false, error: `Belum dikonfigurasi: ${what.join(', ')}` };
     await saveDma(next);
     return next;
   }
   try {
-    const snapshot = await fetchDmaSnapshot();
+    const snapshot = await fetchDmaSnapshot(auth.mode);
     const next: DmaStore = { snapshot, lastAttempt, ok: true };
     await saveDma(next);
     return next;

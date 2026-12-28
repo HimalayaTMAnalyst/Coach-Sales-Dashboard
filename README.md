@@ -95,10 +95,12 @@ Projected = A + run rate × (D−d), with d/D = **effective working days** (Sund
 
 ## DMA connection (Microsoft Fabric)
 
-Full list of Vercel keys: [docs/VERCEL_ENV.md](docs/VERCEL_ENV.md). Set these env vars (Vercel → Settings → Environment Variables, or `.env`), then redeploy and press Admin → *Sync DMA sekarang*:
-`FABRIC_SQL_HOST`, `FABRIC_DATABASE` (same as the Sales Dashboard), `FABRIC_TENANT_ID`, `FABRIC_CLIENT_ID`, `FABRIC_CLIENT_SECRET`
-(an Entra ID app registration / service principal with read access to the Fabric warehouse), optional `FABRIC_DMA_TABLE`.
-Only aggregates are stored (KV key `dma` / `data/dma.json`); the last good snapshot is kept if a sync fails.
+Full list of Vercel keys: [docs/VERCEL_ENV.md](docs/VERCEL_ENV.md). Required: `FABRIC_SQL_HOST`, `FABRIC_DATABASE`, `FABRIC_TENANT_ID`
+(optional `FABRIC_DMA_TABLE`). Then, as `tm`: Admin → *Hubungkan akun Microsoft* → enter the code at microsoft.com/devicelogin with a
+work account that can already read the DMA warehouse (same delegated approach as the Sales Dashboard). The rotating refresh token is
+stored AES-256-GCM encrypted (KV key `fabric-auth` / `data/fabric-auth.json`). A service principal (`FABRIC_CLIENT_ID` /
+`FABRIC_CLIENT_SECRET`) is used instead when no account is connected. Only aggregates are stored (KV key `dma` / `data/dma.json`);
+the last good snapshot is kept if a sync fails.
 
 ## Architecture
 
