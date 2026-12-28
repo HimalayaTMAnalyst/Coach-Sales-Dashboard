@@ -57,13 +57,13 @@ export function SettingsForm({ settings }: { settings: Settings }) {
   </div>;
 }
 
-export function ChecklistTemplate({ items }: { items: string[] }) {
+export function ChecklistTemplate({ items, action = 'admin.checklist', label = 'Satu indicator per baris', note = 'Sesi yang sudah dibuat tetap memakai checklist lamanya.' }: { items: string[]; action?: 'admin.checklist' | 'admin.visitChecklist'; label?: string; note?: string }) {
   const { run } = useRuntime();
   const [text, setText] = useState(items.join('\n'));
   return <div>
-    <label className="field"><span>Satu indicator per baris</span><textarea value={text} rows={6} onChange={(e) => setText(e.target.value)} /></label>
-    <p className="panel-note">Sesi yang sudah dibuat tetap memakai checklist lamanya.</p>
-    <div className="form-actions"><button className="btn primary" disabled={text === items.join('\n')} onClick={() => run('admin.checklist', { items: text.split('\n') }, { success: 'Template disimpan' })}>Simpan</button></div>
+    <label className="field"><span>{label}</span><textarea value={text} rows={6} onChange={(e) => setText(e.target.value)} /></label>
+    <p className="panel-note">{note}</p>
+    <div className="form-actions"><button className="btn primary" disabled={text === items.join('\n')} onClick={() => run(action, { items: text.split('\n') }, { success: 'Template disimpan' })}>Simpan</button></div>
   </div>;
 }
 
@@ -130,5 +130,35 @@ export function JobControls() {
     <p className="panel-note" style={{ marginTop: 0 }}>Produksi: jalankan <code>POST /api/jobs/run</code> via cron setiap hari kerja 06.00 WIB dengan header <code>x-cron-secret</code>.</p>
     <button className="btn" disabled={Boolean(busy)} onClick={() => call('/api/jobs/run', 'Alert dihitung ulang')}>{busy === '/api/jobs/run' ? <LoaderCircle className="spin" /> : <Play />}Jalankan alert job sekarang</button>
     <button className="btn danger" disabled={Boolean(busy)} onClick={() => confirm('Reset semua data ke demo awal? Semua input akan hilang.') && call('/api/admin/reset', 'Data demo di-reset')}><RotateCcw />Reset data demo</button>
+  </div>;
+}
+
+/** DMA (Fabric) connection status + manual sync. Only key names are shown, never values. */
+export function DmaControls({ missing, status }: { missing: string[]; status: { lastAttempt?: string; ok?: boolean; error?: string; maxDate?: string | null; syncedAt?: string; rows?: number } }) {
+  const router = useRouter();
+  const { toast } = useRuntime();
+  const [busy, setBusy] = useState(false);
+  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }) : '—');
+  async function sync() {
+    setBusy(true);
+    const res = await fetch('/api/dma/sync', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    setBusy(false);
+    toast(res.ok ? `DMA tersinkron s/d ${data.maxDate ?? '—'}` : data.error ?? 'Sync gagal', !res.ok);
+    router.refresh();
+  }
+  return <div style={{ display: 'grid', gap: 10 }}>
+    {missing.length > 0
+      ? <div className="error-box" style={{ marginTop: 0 }}>Belum terhubung. Isi environment variable: {missing.map((k) => <code key={k} style={{ marginRight: 6 }}>{k}</code>)}</div>
+      : <p className="panel-note" style={{ marginTop: 0 }}><span className="status on_track">✓ Kredensial terisi</span></p>}
+    <div className="list">
+      <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Data DMA s/d</span><b>{status.maxDate ?? '—'}</b></div>
+      <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Sync terakhir berhasil</span><b>{when(status.syncedAt)}</b></div>
+      <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Percobaan terakhir</span><b>{when(status.lastAttempt)} {status.lastAttempt ? (status.ok ? '✓' : '✗') : ''}</b></div>
+      <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Baris agregat</span><b>{status.rows ?? 0}</b></div>
+    </div>
+    {status.error && <div className="error-box" style={{ marginTop: 0 }}>{status.error}</div>}
+    <button className="btn primary" disabled={busy || missing.length > 0} onClick={sync}>{busy ? <LoaderCircle className="spin" /> : <Play />}Sync DMA sekarang</button>
+    <p className="panel-note">Otomatis setiap hari 06.00 WIB (bersama alert job).</p>
   </div>;
 }

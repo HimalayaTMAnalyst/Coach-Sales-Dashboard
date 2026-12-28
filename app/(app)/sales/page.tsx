@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { ChevronRight, Download, Gauge, Printer, Target, TrendingUp, Wallet, CalendarDays, Activity, NotebookPen, Star } from 'lucide-react';
 import { requireUser } from '@/lib/auth.ts';
-import { loadDb } from '@/lib/store.ts';
+import { loadDb, loadDma } from '@/lib/store.ts';
+import { dmaSummary } from '@/lib/dma-view.ts';
 import { can } from '@/lib/permissions.ts';
 import { breakdowns, comparisons, drillRows, kpiFor, nodeSalesmen, salesFor, trendFor, type Level } from '@/lib/analytics.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
@@ -13,23 +14,17 @@ import { PrintButton } from '@/components/print-button';
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 
+/** Sales tracking is region-based: TM starts national, each BRM at its own region. */
 function rootOf(user: User): { level: Level; id: string | null } {
-  switch (user.role) {
-    case 'salesman': return { level: 'salesman', id: user.id };
-    case 'supervisor': return { level: 'supervisor', id: user.id };
-    case 'asm': return { level: 'area', id: user.areaId };
-    case 'rsm': return { level: 'region', id: user.regionId };
-    default: return { level: 'national', id: null };
-  }
+  return user.role === 'tm' ? { level: 'national', id: null } : { level: 'region', id: user.regionId };
 }
-const ORDER: Level[] = ['national', 'region', 'area', 'supervisor', 'salesman'];
+const ORDER: Level[] = ['national', 'region', 'area', 'salesman'];
 
 function nodeName(db: Database, level: Level, id: string | null) {
   if (level === 'national') return 'Nasional';
   if (level === 'region') return db.regions.find((r) => r.id === id)?.name ?? '?';
   if (level === 'area') return `Area ${db.areas.find((a) => a.id === id)?.name ?? '?'}`;
-  const u = db.users.find((x) => x.id === id);
-  return level === 'supervisor' ? `Tim ${u?.name ?? '?'}` : u?.name ?? '?';
+  return db.users.find((x) => x.id === id)?.name ?? '?';
 }
 
 /** Path from viewer root down to the current node, for breadcrumbs. */
@@ -40,8 +35,7 @@ function trail(db: Database, root: { level: Level; id: string | null }, level: L
     chain.unshift(cur);
     if (cur.level === root.level) break;
     const c: { level: Level; id: string | null } = cur;
-    if (c.level === 'salesman') cur = { level: 'supervisor', id: db.users.find((u) => u.id === c.id)?.managerId ?? null };
-    else if (c.level === 'supervisor') cur = { level: 'area', id: db.users.find((u) => u.id === c.id)?.areaId ?? null };
+    if (c.level === 'salesman') cur = { level: 'area', id: db.users.find((u) => u.id === c.id)?.areaId ?? null };
     else if (c.level === 'area') cur = { level: 'region', id: db.areas.find((a) => a.id === c.id)?.regionId ?? null };
     else if (c.level === 'region') cur = { level: 'national', id: null };
     else cur = null;
@@ -77,6 +71,14 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
   const maxBrand = Math.max(1, ...bd.brands.map((b) => b.value));
   const maxSku = Math.max(1, ...bd.skus.map((b) => b.value));
   const outOfScope = salesmen.size === 0;
+
+  // DMA secondary sales (Fabric) for the region in view — national, region or the area's region.
+  const dmaStore = level === 'salesman' ? null : await loadDma();
+  const dmaRegion = level === 'region' ? db.regions.find((r) => r.id === id) : level === 'area' ? db.regions.find((r) => r.id === db.areas.find((a) => a.id === id)?.regionId) : null;
+  const dma = dmaStore ? dmaSummary(dmaStore.snapshot, level === 'national' ? null : dmaRegion?.code ?? '__none__') : null;
+  const regionNameByCode = new Map(db.regions.map((r) => [r.code, r.name]));
+  const pctChange = (a: number, b: number) => (b ? `${a >= b ? '+' : '−'}${fmtPct(Math.abs((a / b - 1) * 100), 0)}` : '—');
+  const maxDma = Math.max(1, ...(dma?.rows.map((r) => r.mtd) ?? [1]));
 
   // Outlet-level view for a single salesman (RA-01/RA-02 drill target).
   const outletRows = level === 'salesman' && !outOfScope ? (() => {
@@ -115,7 +117,7 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
         <a className="btn sm" href={`/api/export?level=${level}&id=${id ?? ''}&channel=${channel ?? ''}&by=${by}`}><Download />Excel</a>
         <PrintButton />
         {can.createCoaching(user) && (k.status === 'at_risk' || k.status === 'off_track') && level !== 'national' &&
-          <Link className="btn sm primary" href={`/coaching/new?topic=${encodeURIComponent(`${nodeName(db, level, id)} ${k.status === 'off_track' ? 'off track' : 'at risk'}: projected ${fmtPct(k.projectedPct)}`)}${level === 'salesman' || level === 'supervisor' ? `&coached=${id}` : ''}`}><NotebookPen />Buat coaching</Link>}
+          <Link className="btn sm primary" href={`/coaching/new?topic=${encodeURIComponent(`${nodeName(db, level, id)} ${k.status === 'off_track' ? 'off track' : 'at risk'}: projected ${fmtPct(k.projectedPct)}`)}${level === 'salesman' ? `&coached=${id}` : level === 'region' && user.role === 'tm' ? `&coached=${db.users.find((u) => u.role === 'brm' && u.regionId === id)?.id ?? ''}` : ''}`}><NotebookPen />Buat coaching</Link>}
       </div>
     </div>
 
@@ -149,9 +151,9 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
       {/* ST-03 / ST-04 drill-down */}
       {level !== 'salesman' && <section className="mt">
         <div className="toolbar">
-          <h3 style={{ fontSize: 21 }}>{childLevel === 'region' ? 'Per region' : childLevel === 'area' ? 'Per area' : childLevel === 'distributor' ? 'Per distributor' : childLevel === 'supervisor' ? 'Per tim supervisor' : 'Per salesman'}</h3>
+          <h3 style={{ fontSize: 21 }}>{childLevel === 'region' ? 'Per region' : childLevel === 'area' ? 'Per area' : childLevel === 'distributor' ? 'Per distributor' : 'Per salesman'}</h3>
           {level === 'area' && <div className="chips no-print">
-            <Link className={`chip soft ${by === 'salesman' ? 'active' : ''}`} href={qs({ by: 'salesman' })}>Tim / salesman</Link>
+            <Link className={`chip soft ${by === 'salesman' ? 'active' : ''}`} href={qs({ by: 'salesman' })}>Salesman</Link>
             <Link className={`chip soft ${by === 'distributor' ? 'active' : ''}`} href={qs({ by: 'distributor' })}>Distributor</Link>
           </div>}
         </div>
@@ -173,17 +175,33 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
         </div>
       </section>}
 
-      {level === 'salesman' && <Panel className="mt" title="Outlet" sub="TOP outlet ★ di atas · focus SKU yang belum diambil">
+      {level === 'salesman' && <Panel className="mt" title="Outlet" sub="TOP outlet ★ di atas · focus SKU yang belum diambil · klik outlet untuk riwayat aktivitas">
         <div className="table-wrap"><table className="data">
           <thead><tr><th>Outlet</th><th>Channel</th><th className="num">Actual MTD</th><th>Order terakhir</th><th>Focus SKU belum diambil</th></tr></thead>
           <tbody>{outletRows.map(({ o, value, last, missingFocus }) => <tr key={o.id}>
-            <td>{o.isTop && <Star size={12} fill="#e69c27" color="#e69c27" style={{ marginRight: 4 }} />}{o.name}<br /><small style={{ color: 'var(--muted)' }}>{o.code}</small></td>
+            <td>{o.isTop && <Star size={12} fill="#e69c27" color="#e69c27" style={{ marginRight: 4 }} />}<Link href={`/activity/outlet/${o.id}`}>{o.name}</Link><br /><small style={{ color: 'var(--muted)' }}>{o.code}</small></td>
             <td>{o.channel}</td>
             <td className="num">{value ? fmtIdr(value) : <span className="status off_track">Belum order</span>}</td>
             <td>{last ? fmtShort(last) : '—'}</td>
             <td style={{ fontSize: 12, color: missingFocus.length && o.isTop ? 'var(--red)' : 'var(--muted)' }}>{missingFocus.join(', ') || '✓ lengkap'}</td>
           </tr>)}</tbody>
         </table></div>
+      </Panel>}
+
+      {dmaStore && <Panel className="mt" title="DMA secondary sales" sub={dma ? `Sumber Fabric (sama dengan Himalaya Sales Dashboard) · net DBP CPD OTC · data s/d ${fmtShort(dma.maxDate)}${dmaStore.snapshot ? ` · sync ${new Date(dmaStore.snapshot.syncedAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })}` : ''}` : 'Belum ada data DMA'}>
+        {dma ? <>
+          <div className="kpi-grid" style={{ marginTop: 0 }}>
+            <KpiCard lead label={`Net DBP MTD ${fmtPeriod(dma.period)}`} value={fmtIdr(dma.mtd)} icon={<Wallet size={12} />} />
+            <KpiCard label="vs bulan lalu (hari yang sama)" value={pctChange(dma.mtd, dma.prevSameDays)} note={fmtIdr(dma.prevSameDays)} icon={<TrendingUp size={12} />} tone={dma.prevSameDays && dma.mtd < dma.prevSameDays ? 'amber' : undefined} />
+            <KpiCard label="Bulan lalu (penuh)" value={fmtIdr(dma.prevMonth)} icon={<CalendarDays size={12} />} />
+            <KpiCard label="Bulan sama tahun lalu" value={fmtIdr(dma.lastYearMonth)} icon={<CalendarDays size={12} />} />
+          </div>
+          <h4 className="sub-head">{level === 'national' ? 'Per region' : `Per branch · ${dmaRegion?.name ?? ''}`}</h4>
+          {dma.rows.map((row) => <div key={row.key} className="hbar-row"><span className="name">{level === 'national' ? regionNameByCode.get(row.key) ?? row.key : row.key}</span><Bar pct={(row.mtd / maxDma) * 100} /><span className="val">{fmtIdr(row.mtd)} <small style={{ color: 'var(--muted)' }}>{pctChange(row.mtd, row.prev)}</small></span></div>)}
+          {!dma.rows.length && <p className="empty">Tidak ada transaksi DMA untuk region ini.</p>}
+          <div className="chips" style={{ marginTop: 12 }}>{dma.channels.map((c) => <span key={c.key} className="chip">{c.key} · {fmtIdr(c.mtd)}</span>)}</div>
+          <p className="panel-note">Persentase = MTD vs bulan lalu sampai tanggal yang sama. DMA tidak memuat salesman/outlet, jadi target & achievement di atas tetap dari data upload.</p>
+        </> : <p className="empty">{dmaStore.error ? `Sync DMA gagal: ${dmaStore.error}` : 'Koneksi DMA (Fabric) belum diatur.'}{can.admin(user) ? <> <Link href="/admin#dma">Atur di Admin</Link></> : null}</p>}
       </Panel>}
 
       <Panel className="mt" title="Per SKU" sub="Focus SKU ditandai">

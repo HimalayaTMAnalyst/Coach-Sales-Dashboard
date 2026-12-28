@@ -7,7 +7,8 @@ import 'server-only';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cache } from 'react';
-import type { AuditEntry, Database } from './types.ts';
+import type { AuditEntry, Database, DmaStore } from './types.ts';
+import { SCHEMA_VERSION } from './types.ts';
 import { buildSeed } from './seed.ts';
 import { periodOf, today } from './dates.ts';
 import { runAlerts } from './alerts.ts';
@@ -82,7 +83,8 @@ async function commit(db: Database, ver: string): Promise<boolean> {
 function prepare(db: Database | null, now: string): { db: Database; dirty: boolean } {
   const autoReseed = process.env.DEMO_AUTO_RESEED !== 'false';
   let dirty = false;
-  if (!db || (autoReseed && periodOf(db.seededFor) !== periodOf(now))) {
+  // Regenerate on first run, on an older schema (e.g. the old 7-role hierarchy) and — in demo mode — each new month.
+  if (!db || db.version !== SCHEMA_VERSION || (autoReseed && periodOf(db.seededFor) !== periodOf(now))) {
     db = buildSeed(now);
     dirty = true;
   }
@@ -172,6 +174,29 @@ export async function savePhoto(dataUrl: string, id: string): Promise<string> {
 export async function loadPhoto(id: string): Promise<string | null> {
   const r = kv();
   return r ? r.get<string>(KEY(`photo:${id}`)) : null;
+}
+
+// ---------- DMA snapshot (separate key / file; replaced wholesale by each sync) ----------
+const DMA_FILE = path.join(process.cwd(), 'data', 'dma.json');
+
+export async function loadDma(): Promise<DmaStore> {
+  const r = kv();
+  try {
+    const raw = r ? await r.get<string>(KEY('dma')) : fs.existsSync(DMA_FILE) ? fs.readFileSync(DMA_FILE, 'utf8') : null;
+    return raw ? (JSON.parse(raw) as DmaStore) : { snapshot: null };
+  } catch {
+    return { snapshot: null };
+  }
+}
+
+export async function saveDma(store: DmaStore): Promise<void> {
+  const r = kv();
+  const raw = JSON.stringify(store);
+  if (r) await r.set(KEY('dma'), raw);
+  else {
+    fs.mkdirSync(path.dirname(DMA_FILE), { recursive: true });
+    fs.writeFileSync(DMA_FILE, raw);
+  }
 }
 
 let auditSeq = 0;

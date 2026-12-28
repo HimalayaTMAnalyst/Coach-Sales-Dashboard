@@ -20,6 +20,13 @@ services:
       TZ: Asia/Jakarta
       # true = allow login over plain http (localhost / LAN testing). Set false behind HTTPS.
       INSECURE_COOKIES: ${INSECURE_COOKIES:-true}
+      # DMA secondary sales (Microsoft Fabric). Empty = DMA panel hidden.
+      FABRIC_SQL_HOST: ${FABRIC_SQL_HOST:-}
+      FABRIC_DATABASE: ${FABRIC_DATABASE:-}
+      FABRIC_DMA_TABLE: ${FABRIC_DMA_TABLE:-}
+      FABRIC_TENANT_ID: ${FABRIC_TENANT_ID:-}
+      FABRIC_CLIENT_ID: ${FABRIC_CLIENT_ID:-}
+      FABRIC_CLIENT_SECRET: ${FABRIC_CLIENT_SECRET:-}
     volumes:
       - app_data:/app/data
     mem_limit: 512m

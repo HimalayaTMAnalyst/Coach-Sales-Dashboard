@@ -13,7 +13,8 @@ export async function POST(request: Request) {
   const key = `${ip}|${username}`;
   const wait = await blockedFor(key);
   if (wait) return NextResponse.json({ error: `Terlalu banyak percobaan. Coba lagi dalam ${wait} menit.` }, { status: 429 });
-  const user = (await loadDb()).users.find((u) => u.username === username);
+  // Salesmen are master data only — the BRM of the region logs in and records for them.
+  const user = (await loadDb()).users.find((u) => u.username === username && u.role !== 'salesman');
   // MVP: shared demo password. Production: SSO (Google Workspace / M365) with email + OTP fallback.
   if (!user || body.password !== demoPassword()) {
     await failed(key);

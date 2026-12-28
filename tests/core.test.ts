@@ -5,7 +5,7 @@ import { buildSeed } from '../lib/seed.ts';
 import { kpiFor, salesmenWhere, compliance } from '../lib/analytics.ts';
 import { handleAction, ActionError, type Ctx } from '../lib/actions.ts';
 import { runAlerts } from '../lib/alerts.ts';
-import { scopeSalesmen } from '../lib/permissions.ts';
+import { can, scopeSalesmen } from '../lib/permissions.ts';
 import { importSales, parseCsv } from '../lib/csv.ts';
 import type { Database } from '../lib/types.ts';
 
@@ -42,9 +42,9 @@ test('working calendar excludes Sundays and holidays', () => {
 function fresh(): Database {
   return buildSeed('2026-12-17');
 }
+let idSeq = 0; // shared across ctx() calls so ids never collide within a test
 function ctx(db: Database, userId: string): Ctx {
-  let n = 0;
-  return { db, user: db.users.find((u) => u.id === userId)!, now: '2026-12-17T03:00:00.000Z', newId: (p) => `${p}-t${++n}`, audit: () => {} };
+  return { db, user: db.users.find((u) => u.id === userId)!, now: '2026-12-17T03:00:00.000Z', newId: (p) => `${p}-t${++idSeq}`, audit: () => {} };
 }
 
 test('seed produces a mix of area statuses', () => {
@@ -55,56 +55,101 @@ test('seed produces a mix of area statuses', () => {
   assert.ok(compliance(db, new Set(db.users.map((u) => u.id))).every((c) => c.planned > 0));
 });
 
-test('hierarchy scope: supervisor sees only own team, RSM only own region', () => {
+test('scope: 6 BRM accounts each see only their region, TM sees everything', () => {
   const db = fresh();
-  const spv = db.users.find((u) => u.role === 'supervisor')!;
-  const team = scopeSalesmen(db, spv);
-  assert.equal(team.size, 2);
-  assert.ok([...team].every((id) => db.users.find((u) => u.id === id)!.managerId === spv.id));
-  const rsm = db.users.find((u) => u.role === 'rsm')!;
-  assert.ok([...scopeSalesmen(db, rsm)].every((id) => db.users.find((u) => u.id === id)!.regionId === rsm.regionId));
+  const brms = db.users.filter((u) => u.role === 'brm');
+  assert.equal(brms.length, 6);
+  assert.equal(db.users.filter((u) => u.role === 'tm').length, 1);
+  assert.deepEqual(new Set(brms.map((b) => b.regionId)).size, 6);
+  for (const brm of brms) {
+    const team = scopeSalesmen(db, brm);
+    assert.ok(team.size > 0);
+    assert.ok([...team].every((id) => db.users.find((u) => u.id === id)!.regionId === brm.regionId));
+  }
+  const tm = db.users.find((u) => u.role === 'tm')!;
+  assert.equal(scopeSalesmen(db, tm).size, db.users.filter((u) => u.role === 'salesman').length);
 });
 
-test('permission matrix: salesman cannot create to-do or coaching, but can give feedback', () => {
+test('permission matrix: BRM writes for its own region only; salesmen cannot log in', () => {
   const db = fresh();
-  const sls = db.users.find((u) => u.role === 'salesman')!;
-  assert.throws(() => handleAction(ctx(db, sls.id), 'activity.create', { type: 'outlet_visit', assigneeId: sls.id, dueDate: '2026-12-18' }), ActionError);
-  assert.throws(() => handleAction(ctx(db, sls.id), 'coaching.create', { coachedId: sls.id, type: 'field', topic: 'x', date: '2026-12-17' }), ActionError);
-  const mgmt = db.users.find((u) => u.role === 'nsm')!;
-  assert.throws(() => handleAction(ctx(db, mgmt.id), 'activity.create', { type: 'outlet_visit', assigneeId: sls.id, dueDate: '2026-12-18' }), /Supervisor/);
+  const [brmA, brmB] = db.users.filter((u) => u.role === 'brm');
+  const own = db.users.find((u) => u.managerId === brmA.id)!;
+  const other = db.users.find((u) => u.managerId === brmB.id)!;
+  handleAction(ctx(db, brmA.id), 'activity.create', { type: 'outlet_visit', assigneeId: own.id, dueDate: '2026-12-18' });
+  assert.throws(() => handleAction(ctx(db, brmA.id), 'activity.create', { type: 'outlet_visit', assigneeId: other.id, dueDate: '2026-12-18' }), /region/);
+  assert.throws(() => handleAction(ctx(db, own.id), 'activity.create', { type: 'outlet_visit', assigneeId: own.id, dueDate: '2026-12-18' }), ActionError);
+  assert.equal(can.login(own), false);
+  assert.equal(can.login(brmA), true);
+  const tm = db.users.find((u) => u.role === 'tm')!;
+  handleAction(ctx(db, tm.id), 'activity.create', { type: 'outlet_visit', assigneeId: other.id, dueDate: '2026-12-18' });
+  assert.equal(can.admin(tm), true);
+  assert.equal(can.admin(brmA), false);
 });
 
-test('coaching flow: coach creates, coached gives feedback, PIC cannot close, coach can', () => {
+test('coaching flow: BRM coaches a salesman and records the answers; PIC progress capped, coach closes', () => {
   const db = fresh();
-  const spv = db.users.find((u) => u.role === 'supervisor')!;
-  const sls = db.users.find((u) => u.managerId === spv.id)!;
-  const other = db.users.find((u) => u.role === 'salesman' && u.managerId !== spv.id)!;
-  assert.throws(() => handleAction(ctx(db, spv.id), 'coaching.create', { coachedId: other.id, type: 'field', topic: 't', date: '2026-12-17' }), /hierarchy/);
-  const { id } = handleAction(ctx(db, spv.id), 'coaching.create', {
+  const brm = db.users.find((u) => u.role === 'brm')!;
+  const sls = db.users.find((u) => u.managerId === brm.id)!;
+  const otherBrm = db.users.find((u) => u.role === 'brm' && u.id !== brm.id)!;
+  const outsider = db.users.find((u) => u.managerId === otherBrm.id)!;
+  assert.throws(() => handleAction(ctx(db, brm.id), 'coaching.create', { coachedId: outsider.id, type: 'field', topic: 't', date: '2026-12-17' }), /region/);
+  const { id } = handleAction(ctx(db, brm.id), 'coaching.create', {
     coachedId: sls.id, type: 'field', topic: 'Focus SKU', date: '2026-12-17',
     checklist: [{ coach: true, text: 'a' }, { coach: true, text: 'b' }, { coach: true, text: 'c' }, { coach: false, text: '' }],
     actions: [{ description: 'Visit 3 TOP outlet', dueDate: '2026-12-20', successMeasure: '3 order' }],
   }) as { id: string };
-  assert.ok(db.notifications.some((n) => n.userId === sls.id && n.href === `/coaching/${id}`));
-  assert.throws(() => handleAction(ctx(db, other.id), 'coaching.feedback', { id, feedback: 'x' }), /milik Anda/);
-  handleAction(ctx(db, sls.id), 'coaching.feedback', { id, coached: [true, true, false, true], feedback: 'OK', rating: 4 });
+  assert.ok(!db.notifications.some((n) => n.userId === sls.id), 'salesman cannot log in, so gets no notification');
+  assert.throws(() => handleAction(ctx(db, otherBrm.id), 'coaching.feedback', { id, feedback: 'x' }), /salesman Anda/);
+  handleAction(ctx(db, brm.id), 'coaching.feedback', { id, coached: [true, true, false, true], feedback: 'OK', rating: 4 });
   const s = db.sessions.find((x) => x.id === id)!;
   assert.deepEqual(s.checklist.map((c) => c.coached), [true, true, false, true]);
-  const action = db.coachingActions.find((a) => a.sessionId === id)!;
-  const r = handleAction(ctx(db, sls.id), 'coachingAction.progress', { id: action.id, progress: 100 }) as { capped: boolean };
+
+  // TM coaches a BRM: only that BRM answers, and only the coach (TM) closes the action.
+  const tm = db.users.find((u) => u.role === 'tm')!;
+  const { id: id2 } = handleAction(ctx(db, tm.id), 'coaching.create', {
+    coachedId: brm.id, type: 'review', topic: 'Region review', date: '2026-12-17',
+    actions: [{ description: 'Review TOP outlet', dueDate: '2026-12-20' }],
+  }) as { id: string };
+  assert.ok(db.notifications.some((n) => n.userId === brm.id && n.href === `/coaching/${id2}`));
+  const action = db.coachingActions.find((a) => a.sessionId === id2)!;
+  const r = handleAction(ctx(db, brm.id), 'coachingAction.progress', { id: action.id, progress: 100 }) as { capped: boolean };
   assert.equal(r.capped, true);
   assert.equal(action.status, 'in_progress');
-  handleAction(ctx(db, spv.id), 'coachingAction.progress', { id: action.id, progress: 100 });
+  handleAction(ctx(db, tm.id), 'coachingAction.progress', { id: action.id, progress: 100 });
   assert.equal(action.status, 'done');
 });
 
-test('quick log: salesman completes own to-do, cannot log ad-hoc', () => {
+test('go-to-market: one-tap checkmark, visit checklist, ad-hoc log belongs to the outlet salesman', () => {
   const db = fresh();
-  const sls = db.users.find((u) => u.role === 'salesman')!;
-  const todo = db.activities.find((a) => a.assigneeId === sls.id && a.status === 'planned')!;
-  handleAction(ctx(db, sls.id), 'activity.log', { activityId: todo.id, result: 'Order didapat', note: 'ok' });
+  const brm = db.users.find((u) => u.role === 'brm')!;
+  const todo = db.activities.find((a) => a.status === 'planned' && db.users.find((u) => u.id === a.assigneeId)?.managerId === brm.id)!;
+  handleAction(ctx(db, brm.id), 'activity.check', { id: todo.id, done: true });
   assert.equal(todo.status, 'done');
-  assert.throws(() => handleAction(ctx(db, sls.id), 'activity.log', { type: 'outlet_visit', result: 'x' }), /Salesman/);
+  handleAction(ctx(db, brm.id), 'activity.check', { id: todo.id, done: false });
+  assert.equal(todo.status, 'planned');
+  handleAction(ctx(db, brm.id), 'activity.log', { activityId: todo.id, checks: ['Display terpasang', 'bukan item', 'Order didapat'] });
+  assert.deepEqual(todo.checks, ['Display terpasang', 'Order didapat']);
+  assert.equal(todo.status, 'done');
+
+  const outlet = db.outlets.find((o) => db.users.find((u) => u.id === o.salesmanId)?.managerId === brm.id)!;
+  const { id } = handleAction(ctx(db, brm.id), 'activity.log', { type: 'outlet_visit', outletId: outlet.id, result: 'Order didapat' }) as { id: string };
+  const logged = db.activities.find((a) => a.id === id)!;
+  assert.equal(logged.assigneeId, outlet.salesmanId);
+  assert.equal(logged.creatorId, brm.id);
+  const foreign = db.outlets.find((o) => db.users.find((u) => u.id === o.salesmanId)?.managerId !== brm.id)!;
+  assert.throws(() => handleAction(ctx(db, brm.id), 'activity.log', { type: 'outlet_visit', outletId: foreign.id, result: 'x' }), /region/);
+});
+
+test('outlet mapping: BRM moves an outlet to another salesman of its region, open to-dos follow', () => {
+  const db = fresh();
+  const brm = db.users.find((u) => u.role === 'brm')!;
+  const [a, b] = db.users.filter((u) => u.managerId === brm.id);
+  const outlet = db.outlets.find((o) => o.salesmanId === a.id && db.activities.some((x) => x.outletId === o.id && x.status === 'planned'))!;
+  handleAction(ctx(db, brm.id), 'outlet.assign', { id: outlet.id, salesmanId: b.id });
+  assert.equal(outlet.salesmanId, b.id);
+  assert.ok(db.activities.filter((x) => x.outletId === outlet.id && x.status === 'planned').every((x) => x.assigneeId === b.id));
+  const outsider = db.users.find((u) => u.role === 'salesman' && u.managerId !== brm.id)!;
+  assert.throws(() => handleAction(ctx(db, brm.id), 'outlet.assign', { id: outlet.id, salesmanId: outsider.id }), /region/);
 });
 
 test('alert engine raises early warnings, TOP-outlet and overdue alerts idempotently', () => {
@@ -135,4 +180,31 @@ test('login throttle blocks after repeated failures and clears on success', asyn
   assert.equal(isBlocked('ip|u', t0 + 16 * 60_000), 0);
   clearFails('ip|u');
   assert.equal(isBlocked('ip|u', t0), 0);
+});
+
+test('DMA summary: MTD vs previous month same days, per region and per branch', async () => {
+  const { dmaSummary } = await import('../lib/dma-view.ts');
+  const snap = {
+    syncedAt: '2026-12-28T00:00:00Z', table: 'analytics.secondary_dma_sales', maxDate: '2026-12-10',
+    daily: [
+      { date: '2026-12-05', region: 'SUMATERA', branch: 'MEDAN', channel: 'GT', net: 100, qty: 1 },
+      { date: '2026-12-10', region: 'CENTRAL JAVA', branch: 'SEMARANG', channel: 'MT', net: 50, qty: 1 },
+      { date: '2026-11-08', region: 'SUMATERA', branch: 'MEDAN', channel: 'GT', net: 80, qty: 1 },
+      { date: '2026-11-20', region: 'SUMATERA', branch: 'MEDAN', channel: 'GT', net: 999, qty: 1 }, // after day 10: not like-for-like
+    ],
+    monthly: [
+      { period: '2026-11', region: 'SUMATERA', channel: 'GT', category: 'Face', net: 1079 },
+      { period: '2025-12', region: 'SUMATERA', channel: 'GT', category: 'Face', net: 700 },
+    ],
+  };
+  const all = dmaSummary(snap, null)!;
+  assert.equal(all.mtd, 150);
+  assert.equal(all.prevSameDays, 80);
+  assert.deepEqual(all.rows.map((r) => r.key), ['SUMATERA', 'CENTRAL JAVA']);
+  const sum = dmaSummary(snap, 'SUMATERA')!;
+  assert.equal(sum.mtd, 100);
+  assert.equal(sum.prevMonth, 1079);
+  assert.equal(sum.lastYearMonth, 700);
+  assert.deepEqual(sum.rows, [{ key: 'MEDAN', mtd: 100, prev: 80 }]);
+  assert.equal(dmaSummary(null, null), null);
 });

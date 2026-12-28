@@ -1,34 +1,34 @@
-// Permission matrix from the PRD ("User & role permission").
-// Rule: coaches (Supervisor, ASM, RSM) create activities & coaching; coached only give feedback.
+// Permission matrix. Two login roles:
+//  - Trade Marketing (tm): national, sees & manages everything (incl. admin / master data).
+//  - BRM (brm): one account per region; writes all activity, coaching and plans for the region's salesmen.
+// Salesmen are master data (targets, outlets, activities) and cannot log in.
 
 import type { Database, Role, User } from './types.ts';
 
 export const ROLE_LABEL: Record<Role, string> = {
+  tm: 'Trade Marketing',
+  brm: 'BRM',
   salesman: 'Salesman',
-  supervisor: 'Sales Supervisor',
-  asm: 'Area Sales Manager',
-  rsm: 'Regional Sales Manager',
-  nsm: 'National Sales Manager',
-  admin: 'Admin Sales Ops',
 };
 
-const COACH_ROLES: Role[] = ['supervisor', 'asm', 'rsm'];
+const MANAGERS: Role[] = ['tm', 'brm'];
 
 export const can = {
-  createActivity: (u: User) => COACH_ROLES.includes(u.role),
-  createCoaching: (u: User) => COACH_ROLES.includes(u.role),
-  /** Feedback is possible for anyone who can be coached (salesman, supervisor, ASM, RSM). */
-  receiveCoaching: (u: User) => ['salesman', 'supervisor', 'asm', 'rsm'].includes(u.role),
-  viewDashboard: (u: User) => u.role !== 'salesman',
-  fullDashboard: (u: User) => ['asm', 'rsm', 'nsm', 'admin'].includes(u.role),
-  admin: (u: User) => u.role === 'admin',
-  /** Can log activity results (assigned to-dos for salesman; ad-hoc for coaches). */
-  quickLog: (u: User) => ['salesman', 'supervisor', 'asm', 'rsm'].includes(u.role),
+  login: (u: User) => MANAGERS.includes(u.role),
+  createActivity: (u: User) => MANAGERS.includes(u.role),
+  createCoaching: (u: User) => MANAGERS.includes(u.role),
+  /** BRMs are coached by TM and give their own feedback; salesmen's answers are entered by their BRM. */
+  receiveCoaching: (u: User) => u.role === 'brm',
+  viewDashboard: (u: User) => MANAGERS.includes(u.role),
+  admin: (u: User) => u.role === 'tm',
+  quickLog: (u: User) => MANAGERS.includes(u.role),
+  /** TM sees every region and can switch between them. */
+  allRegions: (u: User) => u.role === 'tm',
 };
 
-/** User ids visible to `user`: self plus every descendant in the hierarchy (national roles see all). */
+/** User ids visible to `user`: self plus every descendant (TM sees all). */
 export function scopeUserIds(db: Database, user: User): Set<string> {
-  if (user.role === 'nsm' || user.role === 'admin') return new Set(db.users.map((u) => u.id));
+  if (user.role === 'tm') return new Set(db.users.map((u) => u.id));
   const ids = new Set([user.id]);
   let frontier = [user.id];
   while (frontier.length) {
@@ -44,10 +44,14 @@ export function scopeSalesmen(db: Database, user: User): Set<string> {
   return new Set(db.users.filter((u) => u.role === 'salesman' && ids.has(u.id)).map((u) => u.id));
 }
 
+export function scopeRegionIds(db: Database, user: User): Set<string> {
+  if (user.role === 'tm') return new Set(db.regions.map((r) => r.id));
+  return new Set(user.regionId ? [user.regionId] : []);
+}
+
 export function scopeAreaIds(db: Database, user: User): Set<string> {
-  if (user.role === 'nsm' || user.role === 'admin') return new Set(db.areas.map((a) => a.id));
-  if (user.role === 'rsm') return new Set(db.areas.filter((a) => a.regionId === user.regionId).map((a) => a.id));
-  return new Set(user.areaId ? [user.areaId] : []);
+  const regions = scopeRegionIds(db, user);
+  return new Set(db.areas.filter((a) => regions.has(a.regionId)).map((a) => a.id));
 }
 
 /** Users a coach may coach / assign work to: direct and indirect subordinates. */
@@ -57,7 +61,16 @@ export function subordinates(db: Database, user: User): User[] {
   return db.users.filter((u) => ids.has(u.id));
 }
 
-/** PIC may be any internal user (PRD default v1), but we limit pickers to the coach's scope + self. */
 export function assignableUsers(db: Database, user: User): User[] {
   return [user, ...subordinates(db, user)];
+}
+
+/**
+ * True when `user` may act on behalf of `targetId`: it is the user, or a salesman (no login) in the
+ * user's scope — the BRM records the salesman's to-dos, feedback and action-plan progress.
+ */
+export function actsFor(db: Database, user: User, targetId: string): boolean {
+  if (targetId === user.id) return true;
+  const target = db.users.find((u) => u.id === targetId);
+  return !!target && target.role === 'salesman' && scopeUserIds(db, user).has(targetId);
 }

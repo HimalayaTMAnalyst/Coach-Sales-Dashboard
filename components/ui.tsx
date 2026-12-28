@@ -51,8 +51,8 @@ export function Empty({ children, icon }: { children: React.ReactNode; icon?: Re
   return <div className="empty">{icon ?? <Inbox size={26} />}{children}</div>;
 }
 
-export function Panel({ title, sub, action, children, className }: { title?: string; sub?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
-  return <section className={`panel ${className ?? ''}`}>
+export function Panel({ title, sub, action, children, className, id }: { title?: string; sub?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string }) {
+  return <section id={id} className={`panel ${className ?? ''}`}>
     {(title || action) && <div className="panel-head"><div>{title && <h3>{title}</h3>}{sub && <p>{sub}</p>}</div>{action}</div>}
     {children}
   </section>;

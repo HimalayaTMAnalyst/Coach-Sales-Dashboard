@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { ChevronLeft } from 'lucide-react';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
-import { scopeUserIds, subordinates } from '@/lib/permissions.ts';
+import { actsFor, scopeUserIds, subordinates } from '@/lib/permissions.ts';
 import { isOverdue } from '@/lib/analytics.ts';
 import { fmtDate, today } from '@/lib/dates.ts';
 import { dueLabel, sessionState, userName } from '@/lib/view.ts';
@@ -22,7 +22,10 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   if (!s || !(s.coachId === user.id || s.coachedId === user.id || scopeUserIds(db, user).has(s.coachedId))) notFound();
   const t = today();
   const isCoach = s.coachId === user.id;
-  const isCoached = s.coachedId === user.id;
+  const coachee = db.users.find((u) => u.id === s.coachedId);
+  // A BRM answers personally; a salesman's answers are entered by the BRM / TM on their behalf.
+  const isCoached = actsFor(db, user, s.coachedId);
+  const onBehalf = isCoached && s.coachedId !== user.id ? coachee?.name : undefined;
   const closed = Boolean(s.closedAt);
   const state = sessionState(s);
   const actions = db.coachingActions.filter((a) => a.sessionId === s.id);
@@ -62,7 +65,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
         </Panel>
         <Panel title="Feedback coached">
           {isCoached && !closed
-            ? <FeedbackForm id={s.id} items={s.checklist} feedback={s.feedback ?? ''} rating={s.rating} />
+            ? <FeedbackForm id={s.id} items={s.checklist} feedback={s.feedback ?? ''} rating={s.rating} onBehalf={onBehalf} />
             : s.feedbackAt
               ? <><p style={{ margin: 0, fontSize: 14, lineHeight: 1.6 }}>“{s.feedback}”</p><p className="panel-note">{fmtDate(s.feedbackAt.slice(0, 10))}{s.rating ? ` · rating effectiveness ${s.rating}/5` : ''}</p></>
               : <p className="empty">Menunggu feedback dari {userName(db, s.coachedId)}.</p>}
@@ -77,7 +80,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
                 <div><div className="title">{a.description}</div><div className="sub">PIC {userName(db, a.picId)} · due {dueLabel(a.dueDate, t)}{a.successMeasure ? ` · sukses: ${a.successMeasure}` : ''}</div></div>
                 <Badge kind={isOverdue(a, t) ? 'overdue' : a.status} />
               </div>
-              {(a.picId === user.id || isCoach) && a.status !== 'done'
+              {(actsFor(db, user, a.picId) || isCoach) && a.status !== 'done'
                 ? <ProgressControl action="coachingAction.progress" id={a.id} value={a.progress} canClose={isCoach} />
                 : <div className="progress-line"><div className="bar-track" style={{ flex: 1 }}><div className={`bar-fill ${isOverdue(a, t) ? 'red' : ''}`} style={{ width: `${a.progress}%` }} /></div><b>{a.progress}%</b></div>}
             </div>))}</div> : <p className="empty">Belum ada action plan.</p>}

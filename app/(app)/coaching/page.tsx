@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ArrowRight, NotebookPen } from 'lucide-react';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
-import { can, scopeUserIds } from '@/lib/permissions.ts';
+import { actsFor, can, scopeUserIds } from '@/lib/permissions.ts';
 import { isOverdue } from '@/lib/analytics.ts';
 import { fmtShort, today } from '@/lib/dates.ts';
 import { fmtPct } from '@/lib/kpi.ts';
@@ -24,26 +24,27 @@ export default async function CoachingPage({ searchParams }: { searchParams: SP 
     ...(isCoach ? [['coach', 'Sebagai coach']] : []),
     ...(can.receiveCoaching(user) ? [['coached', 'Sebagai coached']] : []),
     ['actions', 'Action plan saya'],
-    ...(user.role !== 'salesman' ? [['history', 'Riwayat & tren']] : []),
+    ['history', 'Riwayat & tren'],
   ] as [string, string][];
   const tab = tabs.some(([k]) => k === sp.tab) ? (sp.tab as string) : tabs[0][0];
 
   const asCoach = db.sessions.filter((s) => s.coachId === user.id);
   const asCoached = db.sessions.filter((s) => s.coachedId === user.id);
   const waitingMine = asCoached.filter((s) => !s.feedbackAt && !s.closedAt).length;
-  const myActions = db.coachingActions.filter((a) => a.picId === user.id || (isCoach && db.sessions.find((s) => s.id === a.sessionId)?.coachId === user.id));
+  // Includes actions whose PIC is a salesman of mine (the BRM updates progress on their behalf).
+  const myActions = db.coachingActions.filter((a) => actsFor(db, user, a.picId) || (isCoach && db.sessions.find((s) => s.id === a.sessionId)?.coachId === user.id));
 
   return <div className="page">
     <div className="hero-row">
       <div><p className="section-kicker">Sales coaching</p><h2>Coaching yang accountable</h2>
-        <p className="lede">Coach membuat sesi → checklist & action plan → coached memberi feedback → PIC update progress → coach review & close.</p></div>
+        <p className="lede">BRM membuat sesi untuk salesman (dan mengisi jawaban salesman) · Trade Marketing coaching BRM → checklist & action plan → feedback → update progress → coach review & close.</p></div>
       {isCoach && <Link className="btn primary" href="/coaching/new"><NotebookPen />Sesi baru</Link>}
     </div>
     <nav className="tabs">{tabs.map(([k, l]) => <Link key={k} href={`/coaching?tab=${k}`} className={tab === k ? 'active' : ''}>{l}{k === 'coached' && waitingMine > 0 && <span className="count">{waitingMine}</span>}</Link>)}</nav>
 
     {tab === 'coach' && <SessionList sessions={asCoach} who="coached" />}
     {tab === 'coached' && <SessionList sessions={asCoached} who="coach" />}
-    {tab === 'actions' && <Panel title="Action plan" sub={isCoach ? 'Di mana saya PIC, atau dari sesi yang saya buat' : 'Di mana saya PIC'}>
+    {tab === 'actions' && <Panel title="Action plan" sub="Di mana saya / salesman saya PIC, atau dari sesi yang saya buat">
       {myActions.length ? <div className="list">{myActions.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || a.dueDate.localeCompare(b.dueDate)).map((a) => {
         const s = db.sessions.find((x) => x.id === a.sessionId)!;
         const coachOwns = s.coachId === user.id;
@@ -53,7 +54,7 @@ export default async function CoachingPage({ searchParams }: { searchParams: SP 
               <div className="sub">PIC {userName(db, a.picId)} · due {dueLabel(a.dueDate, t)} · ukuran sukses: {a.successMeasure || '—'} · sesi “{s.topic}”</div></div>
             <Badge kind={isOverdue(a, t) ? 'overdue' : a.status} />
           </div>
-          {a.status !== 'done' && (a.picId === user.id || coachOwns) && <ProgressControl action="coachingAction.progress" id={a.id} value={a.progress} canClose={coachOwns} />}
+          {a.status !== 'done' && (actsFor(db, user, a.picId) || coachOwns) && <ProgressControl action="coachingAction.progress" id={a.id} value={a.progress} canClose={coachOwns} />}
         </div>;
       })}</div> : <p className="empty">Belum ada action plan.</p>}
     </Panel>}

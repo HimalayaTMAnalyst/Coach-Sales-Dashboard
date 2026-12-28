@@ -25,7 +25,7 @@ export function NewSessionForm({ people, template, defaults }: { people: Opt[]; 
 
   async function save() {
     setBusy(true);
-    const r = await run('coaching.create', { coachedId, date, type, topic, checklist, actions: actions.filter((a) => a.description.trim()) }, { success: 'Sesi dibuat — coached mendapat notifikasi', refresh: false });
+    const r = await run('coaching.create', { coachedId, date, type, topic, checklist, actions: actions.filter((a) => a.description.trim()) }, { success: 'Sesi dibuat', refresh: false });
     setBusy(false);
     if (r.ok) router.push(`/coaching/${(r.result as { id: string }).id}`);
   }
@@ -68,7 +68,7 @@ export function NewSessionForm({ people, template, defaults }: { people: Opt[]; 
         <label className="field"><span>Success measure</span><input value={a.successMeasure} onChange={(e) => setAction(i, { successMeasure: e.target.value })} placeholder="mis. 3 outlet order" /></label>
       </div>)}
       <button className="btn" onClick={() => setActions([...actions, { description: '', picId: coachedId, dueDate: defaults.due, successMeasure: '' }])}><Plus />Tambah action</button>
-      <div className="form-actions"><button className="btn primary block" disabled={!ready || busy} onClick={save}>{busy && <LoaderCircle className="spin" />}Simpan & kirim ke coached</button></div>
+      <div className="form-actions"><button className="btn primary block" disabled={!ready || busy} onClick={save}>{busy && <LoaderCircle className="spin" />}Simpan sesi</button></div>
     </section>
   </div>;
 }

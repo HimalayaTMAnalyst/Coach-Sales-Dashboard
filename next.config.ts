@@ -21,6 +21,8 @@ const nextConfig: NextConfig = {
   // Docker uses the standalone server; Vercel builds its own output.
   output: process.env.VERCEL ? undefined : 'standalone',
   poweredByHeader: false,
+  // Fabric SQL client (DMA) stays a plain node_module instead of being bundled.
+  serverExternalPackages: ['tedious'],
   async headers() {
     return [
       {

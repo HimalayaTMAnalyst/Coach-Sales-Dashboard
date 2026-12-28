@@ -15,6 +15,9 @@ export function runAlerts(db: Database, todayStr: string): number {
     created++;
   };
   const user = (id: string) => db.users.find((u) => u.id === id);
+  // Only people who log in receive notifications (TM and BRMs); salesmen's alerts go to their BRM.
+  const canReceive = (id: string | null | undefined) => !!id && user(id)?.role !== 'salesman';
+  const recipient = (id: string | null | undefined) => (canReceive(id) ? id : id ? user(id)?.managerId : null);
   const period = periodOf(db.dataAsOf);
   const dayOfMonth = Number(todayStr.slice(8));
   const workday = elapsedWorkingDays(period, db.dataAsOf, db.calendar);
@@ -28,13 +31,11 @@ export function runAlerts(db: Database, todayStr: string): number {
       const silent = tops.filter((o) => !sales.some((s) => s.outletId === o.id));
       if (silent.length) {
         const n = { title: `${silent.length} TOP outlet belum order`, body: `${silent.map((o) => o.name).join(', ')} belum order sampai ${fmtShort(db.dataAsOf)}.`, href: `/sales?level=salesman&id=${sls.id}` };
-        push('RA-01', sls.id, `RA-01:${period}:${sls.id}`, n);
         push('RA-01', sls.managerId, `RA-01:${period}:${sls.id}`, { ...n, title: `${sls.name}: ${silent.length} TOP outlet belum order` });
       }
       const missing = tops.flatMap((o) => focus.filter((f) => !sales.some((s) => s.outletId === o.id && s.skuId === f.id)).map((f) => `${f.name.split(' ').slice(0, 3).join(' ')} @ ${o.name}`));
       if (missing.length) {
         const n = { title: `Focus SKU belum diambil (${missing.length})`, body: missing.slice(0, 4).join('; ') + (missing.length > 4 ? ` +${missing.length - 4} lagi` : ''), href: `/sales?level=salesman&id=${sls.id}` };
-        push('RA-02', sls.id, `RA-02:${period}:${sls.id}`, n);
         push('RA-02', sls.managerId, `RA-02:${period}:${sls.id}`, { ...n, title: `${sls.name}: focus SKU belum diambil (${missing.length})` });
       }
     }
@@ -50,25 +51,36 @@ export function runAlerts(db: Database, todayStr: string): number {
       return { id: c.id, kind: 'Action plan coaching', title: c.description, dueDate: c.dueDate, pic: c.picId, owner: s?.coachId ?? c.picId, href: `/coaching/${c.sessionId}`, done: c.status === 'done' };
     }),
   ];
+  const dueTomorrow = new Map<string, number>();
   for (const item of dues) {
     if (item.done) continue;
     const left = diffDays(todayStr, item.dueDate);
+    if (item.kind === 'Aktivitas') {
+      // One digest per BRM instead of one notification per salesman to-do.
+      const to = recipient(item.pic);
+      if (left === 1 && to) dueTomorrow.set(to, (dueTomorrow.get(to) ?? 0) + 1);
+      continue;
+    }
     if (left === 1 || left === 2) {
       const n = { title: `${item.kind} jatuh tempo H-${left}`, body: `${item.title} — due ${fmtShort(item.dueDate)}`, href: item.href, dueDate: item.dueDate };
-      push('RA-03', item.pic, `RA-03:${item.id}:H${left}`, n);
-      if (item.owner !== item.pic && item.kind !== 'Aktivitas') push('RA-03', item.owner, `RA-03:${item.id}:H${left}`, n);
+      // A salesman PIC is represented by its BRM (duplicate keys per user are skipped).
+      push('RA-03', recipient(item.pic), `RA-03:${item.id}:H${left}`, n);
+      if (item.owner !== item.pic && item.kind !== 'Aktivitas') push('RA-03', recipient(item.owner), `RA-03:${item.id}:H${left}`, n);
     }
     // Activities that slip are captured by compliance (GA-08); only action plans escalate.
     if (left < 0 && item.kind !== 'Aktivitas') {
       const n = { title: `${item.kind} overdue ${-left} hari`, body: `${item.title} — due ${fmtShort(item.dueDate)}`, href: item.href, dueDate: item.dueDate };
-      push('RA-04', item.pic, `RA-04:${item.id}`, n);
-      push('RA-04', item.owner, `RA-04:${item.id}`, n);
+      push('RA-04', recipient(item.pic), `RA-04:${item.id}`, n);
+      push('RA-04', recipient(item.owner), `RA-04:${item.id}`, n);
       if (-left >= db.settings.escalationDays) {
-        const boss = user(item.owner)?.managerId;
+        const boss = user(recipient(item.owner) ?? '')?.managerId; // BRM → Trade Marketing
         push('RA-04', boss, `RA-04:${item.id}:esc`, { ...n, title: `Eskalasi: ${item.kind} overdue ${-left} hari`, body: `${item.title} (PIC ${user(item.pic)?.name ?? '-'})` });
       }
     }
   }
+
+  const tomorrow = dues.find((d) => diffDays(todayStr, d.dueDate) === 1)?.dueDate;
+  dueTomorrow.forEach((count, to) => push('RA-03', to, `RA-03:todo:${todayStr}`, { title: `${count} to-do jatuh tempo besok`, body: `To-do tim untuk ${fmtShort(tomorrow ?? todayStr)} belum dilaporkan.`, href: '/activity?tab=todo', dueDate: tomorrow }));
 
   // RA-05 early warning: projected < threshold after workday N.
   if (workday >= db.settings.earlyWarningWorkday) {
@@ -78,7 +90,7 @@ export function runAlerts(db: Database, todayStr: string): number {
       {
         const severity = k.projectedPct < db.settings.atRiskPct ? 'Off track' : 'At risk';
         const n = { title: `Early warning ${area.name}: ${severity}`, body: `Projected ${fmtPct(k.projectedPct)} · gap ${fmtIdr(k.gap)} · butuh ${fmtIdr(k.requiredRunRate)}/hari kerja`, href: `/sales?level=area&id=${area.id}` };
-        const recipients = db.users.filter((u) => (u.role === 'supervisor' || u.role === 'asm') && u.areaId === area.id || (u.role === 'rsm' && u.regionId === area.regionId));
+        const recipients = db.users.filter((u) => (u.role === 'brm' && u.regionId === area.regionId) || u.role === 'tm');
         recipients.forEach((u) => push('RA-05', u.id, `RA-05:${period}:${area.id}:${severity}`, n));
       }
     }
@@ -88,16 +100,18 @@ export function runAlerts(db: Database, todayStr: string): number {
   for (const s of db.sessions) {
     if (s.feedbackAt || s.closedAt) continue;
     if (diffDays(s.date, todayStr) >= db.settings.feedbackReminderDays) {
-      push('RA-06', s.coachedId, `RA-06:${s.id}`, { title: 'Feedback coaching belum diisi', body: `Sesi "${s.topic}" dengan ${user(s.coachId)?.name} (${fmtShort(s.date)})`, href: `/coaching/${s.id}` });
+      // A salesman's answers are entered by the BRM who coached them.
+      const to = canReceive(s.coachedId) ? s.coachedId : s.coachId;
+      push('RA-06', to, `RA-06:${s.id}`, { title: 'Feedback coaching belum diisi', body: `Sesi "${s.topic}" — ${user(s.coachId)?.name} → ${user(s.coachedId)?.name} (${fmtShort(s.date)})`, href: `/coaching/${s.id}` });
     }
   }
 
   // RA-07 weekly digest on Monday for every coach.
   if (parseYmd(todayStr).getDay() === 1) {
-    for (const coach of db.users.filter((u) => ['supervisor', 'asm', 'rsm'].includes(u.role))) {
+    for (const coach of db.users.filter((u) => u.role === 'brm' || u.role === 'tm')) {
       const pending = db.coachingActions.filter((c) => c.status !== 'done' && db.sessions.find((s) => s.id === c.sessionId)?.coachId === coach.id).length
         + db.actionPlans.filter((p) => p.status !== 'done' && (p.createdBy === coach.id || p.picId === coach.id)).length;
-      const k = kpiFor(db, salesmenWhere(db, (u) => (coach.role === 'rsm' ? u.regionId === coach.regionId : coach.role === 'asm' ? u.areaId === coach.areaId : u.managerId === coach.id)));
+      const k = kpiFor(db, salesmenWhere(db, (u) => coach.role === 'tm' || u.regionId === coach.regionId));
       push('RA-07', coach.id, `RA-07:${todayStr}`, { title: 'Weekly digest', body: `Achievement ${fmtPct(k.achievementPct)} · projected ${fmtPct(k.projectedPct)} · ${pending} action plan pending`, href: '/' });
     }
   }

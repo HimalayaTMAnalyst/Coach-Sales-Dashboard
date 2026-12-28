@@ -1,21 +1,23 @@
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth.ts';
-import { loadDb } from '@/lib/store.ts';
+import { loadDb, loadDma } from '@/lib/store.ts';
+import { dmaMissingEnv } from '@/lib/dma.ts';
 import { can } from '@/lib/permissions.ts';
 import { daysInPeriod, fmtPeriod, periodOf } from '@/lib/dates.ts';
 import { isWorkingDay, workingDays } from '@/lib/kpi.ts';
 import { userName } from '@/lib/view.ts';
 import { Panel } from '@/components/ui';
-import { CalendarEditor, ChecklistTemplate, FocusSkus, JobControls, SettingsForm, TopOutlets, UploadBox } from './admin-client';
+import { CalendarEditor, ChecklistTemplate, DmaControls, FocusSkus, JobControls, SettingsForm, TopOutlets, UploadBox } from './admin-client';
 
 export default async function AdminPage() {
   const user = await requireUser();
   if (!can.admin(user)) redirect('/');
   const db = await loadDb();
   const period = periodOf(db.dataAsOf);
+  const dma = await loadDma();
   const days = daysInPeriod(period).map((d) => ({ date: d, working: isWorkingDay(d, db.calendar), holiday: db.calendar.holidays.includes(d) }));
   return <div className="page">
-    <div className="hero-row"><div><p className="section-kicker">Admin · Sales Ops / Trade Marketing</p><h2>Master data, target & threshold</h2>
+    <div className="hero-row"><div><p className="section-kicker">Admin · Trade Marketing</p><h2>Master data, target & threshold</h2>
       <p className="lede">MVP: data sales di-upload harian via CSV (export Excel/DMS). Upload ulang tanggal yang sama akan menggantikan datanya.</p></div></div>
 
     <div className="grid-2 even" style={{ marginTop: 0 }}>
@@ -27,9 +29,29 @@ export default async function AdminPage() {
       </Panel>
     </div>
 
+    <Panel className="mt" id="dma" title="Koneksi DMA (Microsoft Fabric)" sub="Secondary sales yang sama dengan Himalaya Sales Dashboard · tabel analytics.secondary_dma_sales">
+      <DmaControls missing={dmaMissingEnv()} status={{ lastAttempt: dma.lastAttempt, ok: dma.ok, error: dma.error, maxDate: dma.snapshot?.maxDate, syncedAt: dma.snapshot?.syncedAt, rows: (dma.snapshot?.daily.length ?? 0) + (dma.snapshot?.monthly.length ?? 0) }} />
+    </Panel>
+
     <div className="grid-2 even">
       <Panel title="Threshold & alert" sub="Status area dan trigger reminder"><SettingsForm settings={db.settings} /></Panel>
       <Panel title="Indicator checklist coaching" sub="Template default untuk sesi baru"><ChecklistTemplate items={db.settings.checklistTemplate} /></Panel>
+    </div>
+
+    <div className="grid-2 even">
+      <Panel title="Ceklis kunjungan outlet" sub="Dipakai BRM saat log aktivitas Go-to-Market">
+        <ChecklistTemplate items={db.settings.visitChecklist} action="admin.visitChecklist" label="Satu item per baris" note="Aktivitas yang sudah dilog tetap menyimpan ceklis lamanya." />
+      </Panel>
+      <Panel title="Akun" sub="1 Trade Marketing + 1 BRM per region · salesman tidak login">
+        <div className="table-wrap"><table className="data">
+          <thead><tr><th>Username</th><th>Nama</th><th>Region</th><th className="num">Salesman</th></tr></thead>
+          <tbody>{db.users.filter((u) => u.role !== 'salesman').map((u) => <tr key={u.id}>
+            <td><code>{u.username}</code></td><td>{u.name}<br /><small style={{ color: 'var(--muted)' }}>{u.role === 'tm' ? 'Trade Marketing' : 'BRM'}</small></td>
+            <td>{db.regions.find((r) => r.id === u.regionId)?.name ?? 'Semua region'}</td>
+            <td className="num">{db.users.filter((x) => x.role === 'salesman' && (u.role === 'tm' || x.managerId === u.id)).length}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </Panel>
     </div>
 
     <div className="grid-2 even">

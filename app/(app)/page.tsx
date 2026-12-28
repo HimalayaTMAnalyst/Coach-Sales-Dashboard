@@ -6,7 +6,7 @@ import { can, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
 import { drillRows, isOverdue, kpiFor, type Level } from '@/lib/analytics.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
 import { fmtDate, today, addDays } from '@/lib/dates.ts';
-import { dueLabel, toTodo, userName } from '@/lib/view.ts';
+import { dueLabel, toTodo } from '@/lib/view.ts';
 import { Badge, Bar, KpiCard, Panel, StatusBadge } from '@/components/ui';
 import { TodoList } from '@/components/todo-list';
 
@@ -33,14 +33,14 @@ export default async function HomePage() {
     .slice(0, 5);
 
   const myPlans = [
-    ...db.coachingActions.filter((c) => c.picId === user.id && c.status !== 'done').map((c) => ({ id: c.id, title: c.description, due: c.dueDate, status: c.status, progress: c.progress, href: `/coaching/${c.sessionId}` })),
-    ...db.actionPlans.filter((p) => p.picId === user.id && p.status !== 'done').map((p) => ({ id: p.id, title: p.objective, due: p.dueDate, status: p.status, progress: p.progress, href: `/activity?tab=plans#${p.id}` })),
+    ...db.coachingActions.filter((c) => (c.picId === user.id || (team.has(c.picId) && db.sessions.find((s) => s.id === c.sessionId)?.coachId === user.id)) && c.status !== 'done').map((c) => ({ id: c.id, title: c.description, due: c.dueDate, status: c.status, progress: c.progress, href: `/coaching/${c.sessionId}` })),
+    ...db.actionPlans.filter((p) => (p.picId === user.id || p.createdBy === user.id) && p.status !== 'done').map((p) => ({ id: p.id, title: p.objective, due: p.dueDate, status: p.status, progress: p.progress, href: `/activity?tab=plans#${p.id}` })),
   ].sort((a, b) => a.due.localeCompare(b.due)).slice(0, 5);
 
   // Managers: list the next level down with status.
-  const level: Level | null = user.role === 'nsm' || user.role === 'admin' ? 'national' : user.role === 'rsm' ? 'region' : user.role === 'asm' ? 'area' : user.role === 'supervisor' ? 'supervisor' : null;
-  const levelId = user.role === 'rsm' ? user.regionId : user.role === 'asm' ? user.areaId : user.role === 'supervisor' ? user.id : null;
-  const rows = level ? drillRows(db, user, level, levelId, null).rows : [];
+  // TM: status per region · BRM: status per area of its region.
+  const level: Level = user.role === 'tm' ? 'national' : 'region';
+  const rows = drillRows(db, user, level, user.role === 'tm' ? null : user.regionId, null).rows;
   const toneOf = (s: string) => (s === 'off_track' ? 'red' : s === 'at_risk' ? 'amber' : undefined);
 
   return <div className="page">
@@ -72,8 +72,8 @@ export default async function HomePage() {
     </div>
 
     <div className="grid-2">
-      <Panel title="To-do hari ini" sub={can.createActivity(user) ? 'Anda & tim' : 'Di-assign ke Anda'} action={<Link className="link-btn" href="/activity">Semua <ArrowRight size={12} /></Link>}>
-        <TodoList items={todos} showAssignee={can.createActivity(user)} empty="Tidak ada to-do hari ini." />
+      <Panel title="To-do hari ini" sub={user.role === 'tm' ? 'Semua region · ketuk lingkaran untuk ceklis' : 'Salesman region Anda · ketuk lingkaran untuk ceklis'} action={<Link className="link-btn" href="/activity">Semua <ArrowRight size={12} /></Link>}>
+        <TodoList items={todos} showAssignee={can.createActivity(user)} empty="Tidak ada to-do hari ini." visitChecklist={db.settings.visitChecklist} />
       </Panel>
       <div style={{ display: 'grid', gap: 18, alignContent: 'start' }}>
         <Panel title="Alert aktif" action={<Link className="link-btn" href="/inbox">Inbox <ArrowRight size={12} /></Link>}>
@@ -85,7 +85,7 @@ export default async function HomePage() {
             </Link>
           ))}</div> : <p className="empty">Tidak ada alert. 🎉</p>}
         </Panel>
-        <Panel title="Action plan saya">
+        <Panel title="Action plan terbuka">
           {myPlans.length ? <div className="list">{myPlans.map((p) => (
             <Link key={p.id} href={p.href} className="list-item">
               <span className={`lead-icon ${isOverdue({ dueDate: p.due, status: p.status }, t) ? 'red' : ''}`}><CalendarClock size={16} /></span>
@@ -97,15 +97,14 @@ export default async function HomePage() {
       </div>
     </div>
 
-    {rows.length > 0 && <Panel className="mt" title={level === 'supervisor' ? 'Tim saya' : 'Status di bawah saya'} sub="Projected achievement vs threshold" action={<Link className="link-btn" href="/sales">Drill-down <ArrowRight size={12} /></Link>}>
+    {rows.length > 0 && <Panel className="mt" title={level === 'national' ? 'Status per region' : 'Status per area'} sub="Projected achievement vs threshold" action={<Link className="link-btn" href="/sales">Drill-down <ArrowRight size={12} /></Link>}>
       <div className="list">{rows.map((r) => (
         <Link key={r.id} className="list-item" href={`/sales?level=${r.level}&id=${r.id}`}>
-          <span className="avatar sm">{r.name.replace('Tim ', '').slice(0, 2).toUpperCase()}</span>
+          <span className="avatar sm">{r.name.slice(0, 2).toUpperCase()}</span>
           <div><div className="title">{r.name}</div><div className="sub">Ach {fmtPct(r.kpi.achievementPct)} · projected {fmtPct(r.kpi.projectedPct)} · gap {fmtIdr(Math.max(r.kpi.gap, 0))}</div></div>
           <StatusBadge status={r.kpi.status} />
         </Link>
       ))}</div>
     </Panel>}
-    {user.role === 'salesman' && <p className="panel-note">Supervisor: {userName(db, user.managerId)}</p>}
   </div>;
 }

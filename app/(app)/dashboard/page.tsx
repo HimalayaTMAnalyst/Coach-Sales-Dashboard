@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
-import { can, scopeAreaIds, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
+import { can, ROLE_LABEL, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
 import { compliance, isOverdue, kpiFor, salesFor } from '@/lib/analytics.ts';
 import { diffDays, fmtPeriod, periodOf, today } from '@/lib/dates.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
@@ -12,22 +12,14 @@ import { MatrixChart } from '@/components/charts';
 
 interface Unit { id: string; name: string; href: string; salesmen: Set<string>; people: Set<string> }
 
-/** Comparison units for the viewer: areas (national/region), supervisor teams (ASM), salesmen (supervisor). */
+/** Comparison units: TM compares regions (BRM accounts); a BRM compares the salesmen of its region. */
 function unitsFor(db: Database, user: User): { label: string; units: Unit[] } {
   const scope = scopeSalesmen(db, user);
-  const areas = scopeAreaIds(db, user);
-  const descend = (rootId: string) => scopeUserIds(db, db.users.find((u) => u.id === rootId)!);
-  if (areas.size > 1) {
-    return { label: 'Area', units: db.areas.filter((a) => areas.has(a.id)).map((a) => ({
-      id: a.id, name: a.name, href: `/sales?level=area&id=${a.id}`,
-      salesmen: new Set([...scope].filter((s) => db.users.find((u) => u.id === s)?.areaId === a.id)),
-      people: new Set(db.users.filter((u) => u.areaId === a.id).map((u) => u.id)),
-    })) };
-  }
-  if (user.role === 'asm') {
-    return { label: 'Tim supervisor', units: db.users.filter((u) => u.role === 'supervisor' && u.areaId === user.areaId).map((spv) => ({
-      id: spv.id, name: `Tim ${spv.name.split(' ')[0]} (${spv.channel})`, href: `/sales?level=supervisor&id=${spv.id}`,
-      salesmen: new Set([...scope].filter((s) => db.users.find((u) => u.id === s)?.managerId === spv.id)), people: descend(spv.id),
+  if (user.role === 'tm') {
+    return { label: 'Region', units: db.regions.map((r) => ({
+      id: r.id, name: r.name, href: `/sales?level=region&id=${r.id}`,
+      salesmen: new Set([...scope].filter((s) => db.users.find((u) => u.id === s)?.regionId === r.id)),
+      people: new Set(db.users.filter((u) => u.regionId === r.id).map((u) => u.id)),
     })) };
   }
   return { label: 'Salesman', units: db.users.filter((u) => scope.has(u.id)).map((s) => ({ id: s.id, name: s.name, href: `/sales?level=salesman&id=${s.id}`, salesmen: new Set([s.id]), people: new Set([s.id]) })) };
@@ -64,7 +56,7 @@ export default async function DashboardPage() {
 
   // MD-03 coaching effectiveness per coach
   const scopeIds = scopeUserIds(db, user);
-  const coaches = db.users.filter((u) => scopeIds.has(u.id) && ['supervisor', 'asm', 'rsm'].includes(u.role));
+  const coaches = db.users.filter((u) => scopeIds.has(u.id) && (u.role === 'brm' || u.role === 'tm'));
   const coachRows = coaches.map((c) => {
     const sessions = db.sessions.filter((s) => s.coachId === c.id && s.date.startsWith(period));
     const acts = db.coachingActions.filter((a) => db.sessions.find((s) => s.id === a.sessionId)?.coachId === c.id);
@@ -78,7 +70,7 @@ export default async function DashboardPage() {
   }).sort((a, b) => b.sessions - a.sessions);
 
   // PRD success metrics (targets 3 months after rollout)
-  const spvRows = coachRows.filter((r) => r.c.role === 'supervisor');
+  const spvRows = coachRows.filter((r) => r.c.role === 'brm');
   const avgSessions = spvRows.length ? spvRows.reduce((a, r) => a + r.sessions, 0) / spvRows.length : 0;
   const allActs = db.coachingActions.filter((a) => coaches.some((c) => db.sessions.find((s) => s.id === a.sessionId)?.coachId === c.id));
   const dueActs = allActs.filter((a) => a.dueDate < t || a.status === 'done');
@@ -136,7 +128,7 @@ export default async function DashboardPage() {
       <div className="table-wrap"><table className="data">
         <thead><tr><th>Coach</th><th className="num">Sesi bulan ini</th><th className="num">Action plan tepat waktu</th><th className="num">Overdue</th><th className="num">Feedback ≤ 2 hari</th><th className="num">Rating</th></tr></thead>
         <tbody>{coachRows.map((r) => <tr key={r.c.id}>
-          <td>{r.c.name}<br /><small style={{ color: 'var(--muted)' }}>{r.c.role === 'supervisor' ? `Supervisor ${r.c.channel}` : r.c.role.toUpperCase()} · {db.areas.find((a) => a.id === r.c.areaId)?.name ?? db.regions.find((x) => x.id === r.c.regionId)?.name}</small></td>
+          <td>{r.c.name}<br /><small style={{ color: 'var(--muted)' }}>{ROLE_LABEL[r.c.role]} · {db.regions.find((x) => x.id === r.c.regionId)?.name ?? 'Nasional'}</small></td>
           <td className="num"><span className={`heat ${heat(r.sessions, 4, 2)}`}>{r.sessions}</span></td>
           <td className="num"><span className={`heat ${heat(r.onTimePct, 70, 50)}`}>{r.onTimePct === null ? '—' : `${r.onTimePct.toFixed(0)}%`}</span></td>
           <td className="num">{r.overdue ? <span className="status overdue">{r.overdue}</span> : 0}</td>
@@ -154,9 +146,9 @@ export default async function DashboardPage() {
       <Panel title="Success metrics" sub="Target PRD 3 bulan setelah rollout">
         <div className="list">
           {[
-            ['Coaching session per Supervisor / bulan', avgSessions.toFixed(1), '≥ 4 sesi', avgSessions >= 4],
+            ['Coaching session per BRM / bulan', avgSessions.toFixed(1), '≥ 4 sesi', avgSessions >= 4],
             ['Action plan selesai tepat waktu', fmtPct(onTimeAll, 0), '≥ 70%', onTimeAll >= 70],
-            ['Feedback diisi coached ≤ 2 hari', fmtPct(fbAll, 0), '≥ 80%', fbAll >= 80],
+            ['Feedback coaching diisi ≤ 2 hari', fmtPct(fbAll, 0), '≥ 80%', fbAll >= 80],
             ['TOP outlet order bulan berjalan', fmtPct(topOrdered, 0), 'naik vs baseline', null],
             [`${label} at risk teridentifikasi < hari kerja ke-10`, `${rows.filter((r) => r.k.status === 'at_risk' || r.k.status === 'off_track').length} ${label.toLowerCase()}`, '100%', null],
           ].map(([l, v, target, ok]) => <div key={String(l)} className="list-item" style={{ gridTemplateColumns: 'minmax(0,1fr) auto auto' }}>

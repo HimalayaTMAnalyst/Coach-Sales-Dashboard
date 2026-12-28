@@ -1,7 +1,9 @@
 // Domain model — mirrors "Entitas data utama" in the PRD.
 // Stored in data/db.json for the MVP; each collection maps 1:1 to a future Postgres table.
 
-export type Role = 'salesman' | 'supervisor' | 'asm' | 'rsm' | 'nsm' | 'admin';
+// Two login roles: Trade Marketing (national, full access) and BRM (one account per region; the BRM
+// records every activity of the region's salesmen). Salesmen are master data only — they never log in.
+export type Role = 'tm' | 'brm' | 'salesman';
 export type Channel = 'GT' | 'MT';
 
 export interface User {
@@ -16,7 +18,8 @@ export interface User {
   prefs?: { quietStart: string; quietEnd: string };
 }
 
-export interface Region { id: string; name: string }
+/** `code` matches the REGION column of the Himalaya sales data (DMA / DMS). */
+export interface Region { id: string; code: string; name: string }
 export interface Area { id: string; name: string; regionId: string }
 export interface Distributor { id: string; code: string; name: string; areaId: string }
 
@@ -57,6 +60,8 @@ export interface Settings {
   escalationDays: number; // RA-04
   feedbackReminderDays: number; // RA-06
   checklistTemplate: string[];
+  /** Per-visit checklist ticked in the quick log (Go-to-Market). */
+  visitChecklist: string[];
 }
 
 export type WorkStatus = 'not_started' | 'in_progress' | 'done';
@@ -111,6 +116,8 @@ export interface Activity {
   note?: string;
   photo?: string;
   geo?: { lat: number; lng: number };
+  /** Visit-checklist items ticked when the activity was logged (subset of settings.visitChecklist). */
+  checks?: string[];
   loggedAt?: string;
   createdAt: string;
 }
@@ -183,6 +190,9 @@ export interface AuditEntry {
   detail?: string;
 }
 
+/** Bump when the shape or the role model changes: older stored data is regenerated. */
+export const SCHEMA_VERSION = 2;
+
 export interface Database {
   version: number;
   seededFor: string;
@@ -208,3 +218,13 @@ export interface Database {
   audit: AuditEntry[];
   processedClientIds: string[];
 }
+
+// ---------- DMA secondary sales (Microsoft Fabric, same source as the Himalaya Sales Dashboard) ----------
+// Stored apart from the main document (it is refreshed wholesale by the sync job).
+
+/** Net DBP per day × region × branch × channel (current and previous month). */
+export interface DmaDaily { date: string; region: string; branch: string; channel: string; net: number; qty: number }
+/** Net DBP per month × region × channel × category (last 13 months, for MoM / YoY). */
+export interface DmaMonthly { period: string; region: string; channel: string; category: string; net: number }
+export interface DmaSnapshot { syncedAt: string; table: string; maxDate: string | null; daily: DmaDaily[]; monthly: DmaMonthly[] }
+export interface DmaStore { snapshot: DmaSnapshot | null; lastAttempt?: string; ok?: boolean; error?: string }

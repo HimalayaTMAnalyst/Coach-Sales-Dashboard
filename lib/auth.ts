@@ -44,7 +44,7 @@ export async function currentUser(): Promise<User | null> {
   const store = await cookies();
   const id = verify(store.get(SESSION_COOKIE)?.value);
   if (!id) return null;
-  return (await loadDb()).users.find((u) => u.id === id) ?? null;
+  return (await loadDb()).users.find((u) => u.id === id && u.role !== 'salesman') ?? null;
 }
 
 export async function requireUser(): Promise<User> {

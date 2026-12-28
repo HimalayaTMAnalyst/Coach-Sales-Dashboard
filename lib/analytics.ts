@@ -49,7 +49,7 @@ export function trendFor(db: Database, salesmen: Set<string>) {
   });
 }
 
-export type Level = 'national' | 'region' | 'area' | 'supervisor' | 'salesman';
+export type Level = 'national' | 'region' | 'area' | 'salesman';
 export interface Row { id: string; name: string; level: Level; kpi: Kpi; sub?: string; href?: string }
 
 /** ST-03 — children of a node, restricted to the viewer's scope. */
@@ -89,14 +89,7 @@ export function drillRows(db: Database, viewer: User, level: Level, id: string |
     return { rows, childLevel: 'distributor' };
   }
   if (level === 'area') {
-    for (const spv of db.users.filter((u) => u.role === 'supervisor' && u.areaId === id)) {
-      const set = inScope((u) => u.managerId === spv.id);
-      if (set.size) rows.push({ id: spv.id, name: `Tim ${spv.name}`, level: 'supervisor', sub: `Supervisor · ${spv.channel}`, kpi: kpiFor(db, set) });
-    }
-    return { rows, childLevel: 'supervisor' };
-  }
-  if (level === 'supervisor') {
-    for (const s of db.users.filter((u) => u.role === 'salesman' && u.managerId === id && scope.has(u.id) && (!channel || u.channel === channel))) {
+    for (const s of db.users.filter((u) => u.role === 'salesman' && u.areaId === id && scope.has(u.id) && (!channel || u.channel === channel))) {
       rows.push({ id: s.id, name: s.name, level: 'salesman', sub: `Salesman · ${s.channel}`, kpi: kpiFor(db, new Set([s.id])) });
     }
     return { rows, childLevel: 'salesman' };
@@ -110,7 +103,6 @@ export function nodeSalesmen(db: Database, viewer: User, level: Level, id: strin
   const pred: (u: User) => boolean =
     level === 'region' ? (u) => u.regionId === id
     : level === 'area' ? (u) => u.areaId === id
-    : level === 'supervisor' ? (u) => u.managerId === id
     : level === 'salesman' ? (u) => u.id === id
     : () => true;
   return new Set([...salesmenWhere(db, pred, channel)].filter((s) => scope.has(s)));

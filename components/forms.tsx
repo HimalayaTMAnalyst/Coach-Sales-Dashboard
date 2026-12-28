@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Plus, LoaderCircle, ChevronRight } from 'lucide-react';
+import { Plus, LoaderCircle, ChevronRight, ArrowLeftRight } from 'lucide-react';
 import { Sheet, useRuntime } from './runtime';
+import { OutletPicker, type OutletOpt } from './outlet-picker';
 import { ACTIVITY_TYPES, type ActivityType } from '@/lib/types.ts';
 
 type Opt = { id: string; name: string };
@@ -21,17 +22,28 @@ function useSubmit() {
   };
 }
 
-/** GA-02: Supervisor creates weekly/daily to-do for salesman or self. */
-export function AddTodoButton({ people, outlets, distributors, defaultDate }: { people: Opt[]; outlets: (Opt & { salesmanId: string })[]; distributors: Opt[]; defaultDate: string }) {
+/** GA-02: BRM / TM writes a weekly or daily to-do for a salesman (or self). */
+export function AddTodoButton({ people, outlets, regions, distributors, defaultDate, defaultRegion, preset, compact }: {
+  people: Opt[];
+  outlets: OutletOpt[];
+  regions: Opt[];
+  distributors: Opt[];
+  defaultDate: string;
+  defaultRegion?: string;
+  /** From the outlet page: outlet + its salesman pre-selected. */
+  preset?: { outletId: string; assigneeId: string };
+  compact?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [type, setType] = useState<ActivityType>('outlet_visit');
-  const [assigneeId, setAssignee] = useState(people[0]?.id ?? '');
-  const [target, setTarget] = useState('');
+  const [assigneeId, setAssignee] = useState(preset?.assigneeId ?? people[0]?.id ?? '');
+  const [target, setTarget] = useState(preset?.outletId ?? '');
   const [dueDate, setDue] = useState(defaultDate);
   const [title, setTitle] = useState('');
   const [repeat, setRepeat] = useState(1);
   const { busy, submit } = useSubmit();
   const isDist = type === 'distributor_followup';
+  // Outlet mapping: a salesman only gets the outlets he owns; BRM/TM themselves can pick any outlet in scope.
   const outletOpts = outlets.filter((o) => o.salesmanId === assigneeId || !outlets.some((x) => x.salesmanId === assigneeId));
 
   async function save() {
@@ -46,7 +58,7 @@ export function AddTodoButton({ people, outlets, distributors, defaultDate }: { 
   }
 
   return <>
-    <button className="btn primary" onClick={() => setOpen(true)}><Plus />Tambah to-do</button>
+    <button className={compact ? 'btn' : 'btn primary'} onClick={() => setOpen(true)}><Plus />{compact ? 'Buat to-do' : 'Tambah to-do'}</button>
     {open && <Sheet title="To-do baru" onClose={() => setOpen(false)}>
       <div className="field"><span>Tipe aktivitas</span>
         <div className="chips">{(Object.keys(ACTIVITY_TYPES) as ActivityType[]).map((k) => (
@@ -59,12 +71,16 @@ export function AddTodoButton({ people, outlets, distributors, defaultDate }: { 
         </label>
         <label className="field"><span>Due date</span><input type="date" value={dueDate} onChange={(e) => setDue(e.target.value)} /></label>
       </div>
-      <label className="field"><span>{isDist ? 'Distributor' : 'Outlet'}</span>
-        <select value={target} onChange={(e) => setTarget(e.target.value)}>
-          <option value="">{type === 'other' ? 'Tidak ada' : 'Pilih…'}</option>
-          {(isDist ? distributors : outletOpts).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-        </select>
-      </label>
+      {isDist
+        ? <label className="field"><span>Distributor</span>
+          <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">Pilih…</option>
+            {distributors.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </label>
+        : <div className="field"><span>Outlet{type === 'other' ? ' (opsional)' : ''}</span>
+          <OutletPicker outlets={outletOpts} regions={regions} value={target} onChange={setTarget} defaultRegion={defaultRegion} />
+        </div>}
       <label className="field"><span>Judul (opsional)</span><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Otomatis dari tipe + outlet" /></label>
       <label className="field"><span>Ulangi mingguan</span>
         <select value={repeat} onChange={(e) => setRepeat(Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n === 1 ? 'Sekali' : `${n} minggu`}</option>)}</select>
@@ -159,6 +175,23 @@ export function AddProspectButton({ salesmen }: { salesmen: Opt[] }) {
       <label className="field"><span>Nama outlet</span><input value={name} onChange={(e) => setName(e.target.value)} placeholder="mis. Apotek Sehat Jaya" /></label>
       <label className="field"><span>Salesman</span><select value={salesmanId} onChange={(e) => setS(e.target.value)}>{salesmen.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
       <div className="form-actions"><button className="btn primary block" disabled={busy || !name} onClick={async () => (await submit('outlet.createProspect', { name, salesmanId }, 'Prospek ditambahkan')) && (setOpen(false), setName(''))}>Simpan</button></div>
+    </Sheet>}
+  </>;
+}
+
+/** Outlet mapping: move an outlet to another salesman of the region (open to-dos follow the outlet). */
+export function AssignOutletButton({ outletId, salesmanId, salesmen }: { outletId: string; salesmanId: string; salesmen: Opt[] }) {
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState(salesmanId);
+  const { busy, submit } = useSubmit();
+  return <>
+    <button className="btn" onClick={() => setOpen(true)}><ArrowLeftRight />Pindah salesman</button>
+    {open && <Sheet title="Mapping outlet ke salesman" onClose={() => setOpen(false)}>
+      <label className="field"><span>Salesman pemilik outlet</span>
+        <select value={to} onChange={(e) => setTo(e.target.value)}>{salesmen.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+      </label>
+      <p className="panel-note">To-do yang belum selesai di outlet ini ikut pindah ke salesman baru.</p>
+      <div className="form-actions"><button className="btn primary block" disabled={busy || to === salesmanId} onClick={async () => (await submit('outlet.assign', { id: outletId, salesmanId: to }, 'Mapping outlet diperbarui')) && setOpen(false)}>{busy && <LoaderCircle className="spin" />}Simpan</button></div>
     </Sheet>}
   </>;
 }

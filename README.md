@@ -72,7 +72,8 @@ npm run build && npm start
 ```
 
 Demo accounts (password = `DEMO_PASSWORD`, `himalaya` in local dev; quick-pick chips when `SHOW_DEMO_ACCOUNTS=true`):
-`sales311` salesman · `spv31` supervisor · `asm3` ASM · `rsm2` RSM · `nsm` national · `admin`.
+`tm` Trade Marketing (all regions, admin) · BRM per region: `brm.sumatera`, `brm.jkt`, `brm.jateng`, `brm.jatim`, `brm.outer`, `brm.pusat`.
+Salesmen are master data (they don't log in): the region's BRM logs activities, check-marks and coaching answers on their behalf.
 Data is generated for the current month into `data/db.json` (delete it, or Admin → *Reset data demo*, to regenerate).
 
 ## PRD coverage
@@ -84,11 +85,20 @@ Data is generated for the current month into `data/db.json` (delete it, or Admin
 | 3 Coaching | SC-01..07: session, checklist Coach Y/N × Coached Y/N (aligned / perlu klarifikasi), action plans with PIC & progress (only the coach closes), coached-only feedback, history, "Buat coaching" from at-risk node, rating |
 | 4 Alerts | RA-01..07 rule engine (idempotent, daily + `POST /api/jobs/run`), inbox sorted by due date, read/snooze, quiet hours, local PWA notifications |
 | 5 Dashboard | MD-01..05: scorecard, activity & coaching effectiveness, achievement × compliance matrix, ranking, PRD success metrics |
+| Trade Marketing | 1-tap check-mark on to-dos + per-visit checklist (template in Admin), **Outlet** tab mapping each salesman's outlets, page per outlet (`/activity/outlet/[id]`) with activity history & re-assign, region filter for TM, outlet picker buttons by assigned region |
+| DMA | Secondary sales from Microsoft Fabric (`analytics.secondary_dma_sales`, CPD OTC) on Sales tracking; synced daily by the cron job or Admin → *Sync DMA sekarang* |
 | Admin | CSV upload (sales/target, id-ID number format), thresholds, checklist template, focus SKU, TOP outlet, working calendar, audit trail |
 | NFR | Role/hierarchy scoping on every read & write, audit trail, offline queue with exactly-once replay, service worker, 30-day session, security headers |
 
 KPI formulas (`lib/kpi.ts`): Achievement = A/T · Gap = T−A · Run rate = A/d · Required = (T−A)/(D−d) ·
 Projected = A + run rate × (D−d), with d/D = **effective working days** (Sundays & holidays excluded; status hidden before workday 5).
+
+## DMA connection (Microsoft Fabric)
+
+Full list of Vercel keys: [docs/VERCEL_ENV.md](docs/VERCEL_ENV.md). Set these env vars (Vercel → Settings → Environment Variables, or `.env`), then redeploy and press Admin → *Sync DMA sekarang*:
+`FABRIC_SQL_HOST`, `FABRIC_DATABASE` (same as the Sales Dashboard), `FABRIC_TENANT_ID`, `FABRIC_CLIENT_ID`, `FABRIC_CLIENT_SECRET`
+(an Entra ID app registration / service principal with read access to the Fabric warehouse), optional `FABRIC_DMA_TABLE`.
+Only aggregates are stored (KV key `dma` / `data/dma.json`); the last good snapshot is kept if a sync fails.
 
 ## Architecture
 

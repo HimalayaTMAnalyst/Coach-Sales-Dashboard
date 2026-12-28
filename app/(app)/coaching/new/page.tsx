@@ -13,7 +13,10 @@ export default async function NewCoachingPage({ searchParams }: { searchParams: 
   if (!can.createCoaching(user)) redirect('/coaching');
   const db = await loadDb();
   const sp = await searchParams;
-  const people = subordinates(db, user).filter((u) => u.role !== 'admin' && u.role !== 'nsm').map((u) => ({ id: u.id, name: `${u.name} · ${ROLE_LABEL[u.role]}` }));
+  // BRM coaches its salesmen; TM coaches BRMs (and may coach any salesman).
+  const people = subordinates(db, user)
+    .sort((a, b) => Number(a.role === 'salesman') - Number(b.role === 'salesman') || (a.regionId ?? '').localeCompare(b.regionId ?? '') || a.name.localeCompare(b.name))
+    .map((u) => ({ id: u.id, name: `${u.name} · ${ROLE_LABEL[u.role]}${user.role === 'tm' ? ` · ${db.regions.find((r) => r.id === u.regionId)?.name ?? ''}` : ''}` }));
   // SC-06: coaching created straight from an At-risk node keeps the concern as topic.
   const coached = typeof sp.coached === 'string' ? sp.coached : '';
   return <div className="page">

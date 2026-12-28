@@ -32,7 +32,7 @@ export function ChecklistEditor({ id, items }: { id: string; items: ChecklistIte
 }
 
 /** SC-04: coached confirms each indicator (Y/N), writes feedback, rates effectiveness (SC-07). Works offline. */
-export function FeedbackForm({ id, items, feedback, rating }: { id: string; items: ChecklistItem[]; feedback: string; rating?: number }) {
+export function FeedbackForm({ id, items, feedback, rating, onBehalf }: { id: string; items: ChecklistItem[]; feedback: string; rating?: number; onBehalf?: string }) {
   const { run } = useRuntime();
   const [answers, setAnswers] = useState<(boolean | null)[]>(items.map((c) => c.coached));
   const [text, setText] = useState(feedback);
@@ -40,7 +40,7 @@ export function FeedbackForm({ id, items, feedback, rating }: { id: string; item
   const [busy, setBusy] = useState(false);
   const ready = answers.every((a) => a !== null) && text.trim();
   return <div>
-    <p className="panel-note" style={{ marginTop: 0 }}>Apakah Anda memahami & menyetujui setiap indicator?</p>
+    <p className="panel-note" style={{ marginTop: 0 }}>{onBehalf ? `Diisi mewakili ${onBehalf}: apakah salesman memahami & menyetujui setiap indicator?` : 'Apakah Anda memahami & menyetujui setiap indicator?'}</p>
     <div className="checklist" style={{ marginTop: 10 }}>{items.map((c, i) => (
       <div key={c.indicator} className={`check-item ${answers[i] !== null && answers[i] !== c.coach ? 'mismatch' : ''}`}>
         <div className="head"><strong>{c.indicator}</strong><YN value={answers[i]} label={`Coached ${c.indicator}`} onChange={(v) => setAnswers(answers.map((a, j) => (j === i ? v : a)))} /></div>
@@ -51,7 +51,7 @@ export function FeedbackForm({ id, items, feedback, rating }: { id: string; item
     <div className="field"><span>Rating effectiveness sesi (opsional)</span>
       <div className="rating">{[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" className={stars === n ? 'on' : ''} aria-pressed={stars === n} onClick={() => setStars(n)}>{n}</button>)}</div>
     </div>
-    <div className="form-actions"><button className="btn primary block" disabled={!ready || busy} onClick={async () => { setBusy(true); await run('coaching.feedback', { id, coached: answers, feedback: text, rating: stars }, { success: 'Feedback terkirim ke coach' }); setBusy(false); }}>{busy && <LoaderCircle className="spin" />}{feedback ? 'Perbarui feedback' : 'Kirim feedback'}</button></div>
+    <div className="form-actions"><button className="btn primary block" disabled={!ready || busy} onClick={async () => { setBusy(true); await run('coaching.feedback', { id, coached: answers, feedback: text, rating: stars }, { success: 'Feedback terkirim ke coach' }); setBusy(false); }}>{busy && <LoaderCircle className="spin" />}{feedback ? 'Perbarui feedback' : onBehalf ? 'Simpan jawaban salesman' : 'Kirim feedback'}</button></div>
   </div>;
 }
 

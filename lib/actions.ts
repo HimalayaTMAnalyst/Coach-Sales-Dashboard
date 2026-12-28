@@ -2,7 +2,7 @@
 // and audit-logged. The offline queue replays these same commands (deduped by clientId).
 import type { ActivityType, ChecklistItem, CoachingType, Database, PipelineStage, User, WorkStatus } from './types.ts';
 import { ACTIVITY_TYPES } from './types.ts';
-import { can, scopeUserIds, scopeAreaIds } from './permissions.ts';
+import { actsFor, can, scopeUserIds, scopeAreaIds } from './permissions.ts';
 import { periodOf } from './dates.ts';
 
 export class ActionError extends Error {
@@ -43,19 +43,22 @@ export interface Ctx {
   audit: (entity: string, entityId: string, action: string, detail?: string) => void;
 }
 
-export const OFFLINE_SAFE = new Set(['activity.log', 'coaching.feedback', 'coachingAction.progress', 'notification.read']);
+export const OFFLINE_SAFE = new Set(['activity.log', 'activity.check', 'coaching.feedback', 'coachingAction.progress', 'notification.read']);
 
 export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
   const { db, user, now } = ctx;
   const inScope = scopeUserIds(db, user);
   const ensureInScope = (userId: string) => {
-    if (!inScope.has(userId)) deny('User di luar hierarchy Anda.');
+    if (!inScope.has(userId)) deny('User di luar region Anda.');
   };
+  /** May log / tick this to-do: assignee or creator, or a manager whose scope covers the assignee. */
+  const canWorkOn = (a: { assigneeId: string; creatorId: string }) =>
+    actsFor(db, user, a.assigneeId) || a.creatorId === user.id || (can.createActivity(user) && inScope.has(a.assigneeId));
 
   switch (action) {
     // ---------- Modul 2: Go-to-Market activity ----------
     case 'activity.create': {
-      if (!can.createActivity(user)) deny('Hanya Supervisor/ASM/RSM yang dapat membuat to-do.');
+      if (!can.createActivity(user)) deny('Hanya BRM / Trade Marketing yang dapat membuat to-do.');
       const type = str(p, 'type') as ActivityType;
       if (!(type in ACTIVITY_TYPES)) throw new ActionError('Tipe aktivitas tidak dikenal.');
       const assigneeId = str(p, 'assigneeId');
@@ -77,36 +80,52 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       // Quick log (GA-04): complete an existing to-do, or (coaches only) log an ad-hoc activity.
       if (!can.quickLog(user)) deny();
       const activityId = str(p, 'activityId', false);
-      const result = str(p, 'result');
+      // Visit checklist: only items from the current template are kept.
+      const checks = Array.isArray(p.checks) ? db.settings.visitChecklist.filter((c) => (p.checks as unknown[]).includes(c)) : [];
+      const result = str(p, 'result', checks.length === 0) || 'Ceklis kunjungan';
       const note = str(p, 'note', false).slice(0, 280) || undefined;
       const photo = typeof p.photo === 'string' && (/^data:image\//.test(p.photo) || /^\/api\/photos\/[\w-]+$/.test(p.photo)) && p.photo.length < 400_000 ? p.photo : undefined;
       const geo = p.geo && typeof p.geo === 'object' ? { lat: Number((p.geo as Payload).lat), lng: Number((p.geo as Payload).lng) } : undefined;
       if (activityId) {
         const a = db.activities.find((x) => x.id === activityId);
         if (!a) throw new ActionError('To-do tidak ditemukan.', 404);
-        if (a.assigneeId !== user.id && a.creatorId !== user.id && !(can.createActivity(user) && inScope.has(a.assigneeId))) deny();
-        Object.assign(a, { status: 'done', result, note, photo, geo, loggedAt: now });
+        if (!canWorkOn(a)) deny();
+        Object.assign(a, { status: 'done', result, note, photo, geo, checks: checks.length ? checks : undefined, loggedAt: now });
         ctx.audit('activity', a.id, 'log', result);
         return { id: a.id };
       }
-      if (!can.createActivity(user)) deny('Salesman hanya bisa melaporkan to-do yang di-assign kepadanya.');
+      if (!can.createActivity(user)) deny();
       const type = str(p, 'type') as ActivityType;
       if (!(type in ACTIVITY_TYPES)) throw new ActionError('Tipe aktivitas tidak dikenal.');
       const outletId = str(p, 'outletId', false) || null;
       const distributorId = str(p, 'distributorId', false) || null;
-      const target = db.outlets.find((o) => o.id === outletId)?.name ?? db.distributors.find((d) => d.id === distributorId)?.name ?? 'umum';
+      const outlet = outletId ? db.outlets.find((o) => o.id === outletId) : undefined;
+      if (outletId && (!outlet || !inScope.has(outlet.salesmanId))) deny('Outlet di luar region Anda.');
+      const target = outlet?.name ?? db.distributors.find((d) => d.id === distributorId)?.name ?? 'umum';
       const id = ctx.newId('ACT');
+      // The visit belongs to the outlet's salesman; the BRM is recorded as the writer.
       db.activities.push({
-        id, type, outletId, distributorId, assigneeId: user.id, creatorId: user.id, title: `${ACTIVITY_TYPES[type]} — ${target}`,
-        dueDate: now.slice(0, 10), status: 'done', result, note, photo, geo, loggedAt: now, createdAt: now,
+        id, type, outletId, distributorId, assigneeId: outlet?.salesmanId ?? user.id, creatorId: user.id, title: `${ACTIVITY_TYPES[type]} — ${target}`,
+        dueDate: now.slice(0, 10), status: 'done', result, note, photo, geo, checks: checks.length ? checks : undefined, loggedAt: now, createdAt: now,
       });
       ctx.audit('activity', id, 'log', `ad-hoc: ${result}`);
       return { id };
     }
+    case 'activity.check': {
+      // One-tap checkmark: tick a to-do done (details can be added later via quick log) or untick it.
+      const a = db.activities.find((x) => x.id === str(p, 'id'));
+      if (!a) throw new ActionError('To-do tidak ditemukan.', 404);
+      if (!can.quickLog(user) || !canWorkOn(a)) deny();
+      const done = p.done === undefined ? a.status !== 'done' : Boolean(p.done);
+      if (done) Object.assign(a, { status: 'done', result: a.result ?? 'Selesai', loggedAt: a.loggedAt ?? now });
+      else Object.assign(a, { status: 'planned', result: undefined, note: undefined, photo: undefined, geo: undefined, checks: undefined, loggedAt: undefined });
+      ctx.audit('activity', a.id, done ? 'check' : 'uncheck');
+      return { ok: true, done };
+    }
     case 'activity.delete': {
       const a = db.activities.find((x) => x.id === str(p, 'id'));
       if (!a) throw new ActionError('To-do tidak ditemukan.', 404);
-      if (a.creatorId !== user.id) deny('Hanya pembuat to-do yang dapat menghapus.');
+      if (a.creatorId !== user.id && user.role !== 'tm') deny('Hanya pembuat to-do yang dapat menghapus.');
       db.activities = db.activities.filter((x) => x !== a);
       ctx.audit('activity', a.id, 'delete');
       return { ok: true };
@@ -128,8 +147,8 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
     case 'actionPlan.progress': {
       const plan = db.actionPlans.find((x) => x.id === str(p, 'id'));
       if (!plan) throw new ActionError('Action plan tidak ditemukan.', 404);
-      const isOwner = plan.createdBy === user.id;
-      if (plan.picId !== user.id && !isOwner) deny('Hanya PIC atau pembuat yang dapat update progress.');
+      const isOwner = plan.createdBy === user.id || user.role === 'tm';
+      if (!actsFor(db, user, plan.picId) && !isOwner) deny('Hanya PIC atau pembuat yang dapat update progress.');
       let progress = num(p, 'progress', 0, 100);
       if (progress >= 100 && !isOwner) progress = 99; // close is reserved for the creator
       const before = `${plan.status} ${plan.progress}%`;
@@ -171,6 +190,26 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       ctx.audit('outlet', o!.id, 'stage', stage);
       return { ok: true };
     }
+    case 'outlet.assign': {
+      // Outlet mapping: move an outlet to another salesman (BRM within its region, TM anywhere).
+      if (!can.createActivity(user)) deny();
+      const o = db.outlets.find((x) => x.id === str(p, 'id'));
+      if (!o || !inScope.has(o.salesmanId)) deny('Outlet di luar region Anda.');
+      const sls = db.users.find((u) => u.id === str(p, 'salesmanId') && u.role === 'salesman');
+      if (!sls) throw new ActionError('Salesman tidak valid.');
+      ensureInScope(sls.id);
+      const from = o!.salesmanId;
+      if (from === sls.id) return { ok: true };
+      o!.salesmanId = sls.id;
+      if (o!.areaId !== sls.areaId) {
+        o!.areaId = sls.areaId!;
+        o!.distributorId = db.distributors.find((d) => d.areaId === sls.areaId)?.id ?? o!.distributorId;
+      }
+      // Open to-dos follow the outlet to its new salesman.
+      db.activities.forEach((a) => { if (a.outletId === o!.id && a.status === 'planned' && a.assigneeId === from) a.assigneeId = sls.id; });
+      ctx.audit('outlet', o!.id, 'assign', `${from} → ${sls.id}`);
+      return { ok: true };
+    }
     case 'outlet.createProspect': {
       if (!can.createActivity(user)) deny();
       const salesmanId = str(p, 'salesmanId');
@@ -188,7 +227,7 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
 
     // ---------- Modul 3: Coaching ----------
     case 'coaching.create': {
-      if (!can.createCoaching(user)) deny('Hanya coach (Supervisor/ASM/RSM) yang dapat membuat sesi.');
+      if (!can.createCoaching(user)) deny('Hanya BRM / Trade Marketing yang dapat membuat sesi.');
       const coachedId = str(p, 'coachedId');
       if (coachedId === user.id) throw new ActionError('Tidak bisa coaching diri sendiri.');
       ensureInScope(coachedId);
@@ -204,7 +243,7 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       }));
       const id = ctx.newId('CS');
       db.sessions.push({
-        id, coachId: user.id, coachedId, date: date(p, 'date'), areaId: coached.areaId ?? user.areaId ?? db.areas[0].id,
+        id, coachId: user.id, coachedId, date: date(p, 'date'), areaId: coached.areaId ?? db.areas.find((a) => a.regionId === coached.regionId)?.id ?? db.areas[0].id,
         topic: str(p, 'topic'), type, checklist, createdAt: now,
       });
       const actions = Array.isArray(p.actions) ? (p.actions as Payload[]) : [];
@@ -217,17 +256,20 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
           status: 'not_started', progress: 0, updatedAt: now,
         });
       }
-      db.notifications.push({
-        id: ctx.newId('N'), key: `SC:${id}`, type: 'RA-06', userId: coachedId, title: 'Sesi coaching baru',
-        body: `${user.name} membuat sesi "${str(p, 'topic')}". Isi checklist & feedback Anda.`, href: `/coaching/${id}`, createdAt: now,
-      });
+      if (can.login(coached)) {
+        db.notifications.push({
+          id: ctx.newId('N'), key: `SC:${id}`, type: 'RA-06', userId: coachedId, title: 'Sesi coaching baru',
+          body: `${user.name} membuat sesi "${str(p, 'topic')}". Isi checklist & feedback Anda.`, href: `/coaching/${id}`, createdAt: now,
+        });
+      }
       ctx.audit('coaching', id, 'create', `coached ${coachedId}`);
       return { id };
     }
     case 'coaching.feedback': {
       const s = db.sessions.find((x) => x.id === str(p, 'id'));
       if (!s) throw new ActionError('Sesi tidak ditemukan.', 404);
-      if (s.coachedId !== user.id) deny('Feedback hanya untuk sesi milik Anda.');
+      // Coached BRM answers personally; a salesman's answers are entered by their BRM / TM.
+      if (!actsFor(db, user, s.coachedId)) deny('Feedback hanya untuk sesi milik Anda atau salesman Anda.');
       if (s.closedAt) throw new ActionError('Sesi sudah ditutup.');
       const answers = Array.isArray(p.coached) ? (p.coached as unknown[]) : [];
       s.checklist.forEach((item, i) => {
@@ -277,7 +319,7 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       if (!a) throw new ActionError('Action plan tidak ditemukan.', 404);
       const s = db.sessions.find((x) => x.id === a.sessionId)!;
       const isCoach = s.coachId === user.id;
-      if (a.picId !== user.id && !isCoach) deny('Hanya PIC atau coach yang dapat update progress.');
+      if (!actsFor(db, user, a.picId) && !isCoach) deny('Hanya PIC atau coach yang dapat update progress.');
       let progress = num(p, 'progress', 0, 100);
       // PRD: status can only be closed (Done) by the coach who created it.
       if (progress >= 100 && !isCoach) progress = 99;
@@ -340,6 +382,14 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       if (!list.length) throw new ActionError('Checklist minimal 1 indicator.');
       db.settings.checklistTemplate = list;
       ctx.audit('settings', 'checklist', 'update', list.join(' | '));
+      return { ok: true };
+    }
+    case 'admin.visitChecklist': {
+      if (!can.admin(user)) deny();
+      const list = (Array.isArray(p.items) ? p.items : []).map((x) => String(x).trim().slice(0, 60)).filter(Boolean).slice(0, 12);
+      if (!list.length) throw new ActionError('Ceklis kunjungan minimal 1 item.');
+      db.settings.visitChecklist = list;
+      ctx.audit('settings', 'visitChecklist', 'update', list.join(' | '));
       return { ok: true };
     }
     case 'admin.toggleTop': {

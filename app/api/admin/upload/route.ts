@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { currentUser } from '@/lib/auth.ts';
+import { can } from '@/lib/permissions.ts';
 import { audit, mutateDb } from '@/lib/store.ts';
 import { importSales, importTargets, parseCsv } from '@/lib/csv.ts';
 import { runAlerts } from '@/lib/alerts.ts';
@@ -7,7 +8,7 @@ import { today } from '@/lib/dates.ts';
 
 export async function POST(request: Request) {
   const user = await currentUser();
-  if (user?.role !== 'admin') return NextResponse.json({ error: 'Hanya Admin.' }, { status: 403 });
+  if (!user || !can.admin(user)) return NextResponse.json({ error: 'Hanya Trade Marketing.' }, { status: 403 });
   const form = await request.formData();
   const kind = String(form.get('kind'));
   const file = form.get('file');

@@ -1,0 +1,162 @@
+// DMA secondary sales from Microsoft Fabric — the same warehouse table the Himalaya Sales Dashboard syncs
+// (analytics.secondary_dma_sales, CPD OTC rows). Read-only, service-principal auth, aggregated in SQL so
+// only a few thousand rows come back: daily per region × branch × channel for the current and previous month,
+// and monthly per region × channel × category for 13 months (MoM / YoY).
+import 'server-only';
+import { Connection, Request } from 'tedious';
+import type { DmaDaily, DmaMonthly, DmaSnapshot, DmaStore } from './types.ts';
+import { loadDma, saveDma } from './store.ts';
+
+const SQL_SCOPE = 'https://database.windows.net/.default';
+const CPD = "UPPER(LTRIM(RTRIM(performance_flag))) = 'CPD OTC'";
+
+/** Environment variables the connector needs (values never leave the server). */
+export const DMA_ENV = ['FABRIC_SQL_HOST', 'FABRIC_DATABASE', 'FABRIC_TENANT_ID', 'FABRIC_CLIENT_ID', 'FABRIC_CLIENT_SECRET'] as const;
+
+export function dmaSettings() {
+  const env = process.env;
+  return {
+    host: env.FABRIC_SQL_HOST || '',
+    database: env.FABRIC_DATABASE || '',
+    table: env.FABRIC_DMA_TABLE || 'analytics.secondary_dma_sales',
+    tenantId: env.FABRIC_TENANT_ID || env.ENTRA_TENANT_ID || '',
+    clientId: env.FABRIC_CLIENT_ID || '',
+    clientSecret: env.FABRIC_CLIENT_SECRET || '',
+  };
+}
+
+export function dmaMissingEnv(): string[] {
+  const s = dmaSettings();
+  const value: Record<(typeof DMA_ENV)[number], string> = {
+    FABRIC_SQL_HOST: s.host, FABRIC_DATABASE: s.database, FABRIC_TENANT_ID: s.tenantId, FABRIC_CLIENT_ID: s.clientId, FABRIC_CLIENT_SECRET: s.clientSecret,
+  };
+  return DMA_ENV.filter((k) => !value[k]);
+}
+
+export const dmaConfigured = () => dmaMissingEnv().length === 0;
+
+/** `schema.table` only, bracket-quoted — the name is interpolated into SELECTs. */
+function tableName(value: string) {
+  if (!/^[A-Za-z_]\w*\.[A-Za-z_]\w*$/.test(value)) throw new Error('FABRIC_DMA_TABLE harus berbentuk schema.table.');
+  return value.split('.').map((p) => `[${p}]`).join('.');
+}
+
+async function accessToken(): Promise<string> {
+  const s = dmaSettings();
+  const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(s.tenantId)}/oauth2/v2.0/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: s.clientId, client_secret: s.clientSecret, scope: SQL_SCOPE }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { access_token?: string; error?: string; error_description?: string };
+  if (!res.ok || !body.access_token) {
+    throw new Error(`Login Entra ID gagal (${res.status}): ${body.error ?? ''} ${(body.error_description ?? '').split('\n')[0]}`.trim());
+  }
+  return body.access_token;
+}
+
+type Row = Record<string, string | number | null>;
+
+async function withConnection<T>(token: string, run: (query: (sql: string) => Promise<Row[]>) => Promise<T>): Promise<T> {
+  const s = dmaSettings();
+  const connection = new Connection({
+    server: s.host,
+    authentication: { type: 'azure-active-directory-access-token', options: { token } },
+    options: { database: s.database, encrypt: true, port: 1433, connectTimeout: 20_000, requestTimeout: 50_000, rowCollectionOnRequestCompletion: false },
+  });
+  await new Promise<void>((resolve, reject) => {
+    connection.once('connect', (error) => (error ? reject(new Error(`Koneksi Fabric gagal: ${error.message}`)) : resolve()));
+    connection.connect();
+  });
+  connection.on('error', () => {});
+  const query = (sql: string) =>
+    new Promise<Row[]>((resolve, reject) => {
+      if (!/^\s*SELECT\b/i.test(sql)) return reject(new Error('Hanya query SELECT yang diizinkan.'));
+      const rows: Row[] = [];
+      const request = new Request(sql, (error) => (error ? reject(error) : resolve(rows)));
+      request.on('row', (columns: { metadata: { colName: string }; value: unknown }[]) => {
+        rows.push(Object.fromEntries(columns.map((c) => [c.metadata.colName, c.value === null || c.value === undefined ? null : typeof c.value === 'number' ? c.value : String(c.value)])));
+      });
+      connection.execSql(request);
+    });
+  try {
+    return await run(query);
+  } finally {
+    connection.close();
+  }
+}
+
+/** Measure column names differ between dbt model versions (see the Sales Dashboard's resolveFabricColumns). */
+function pickColumns(names: Set<string>) {
+  const pick = (field: string, ...options: string[]) => {
+    const found = options.find((n) => names.has(n));
+    if (!found) throw new Error(`Kolom ${field} tidak ditemukan di tabel Fabric (dicari: ${options.join(', ')}).`);
+    return `[${found}]`;
+  };
+  return {
+    dbp: pick('DBP', 'sales_dbp', 'sales_in_dbp_lc'),
+    qty: pick('qty', 'qty', 'sales_qty'),
+    category: names.has('category') ? '[category]' : "''",
+  };
+}
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0)) || 0;
+const txt = (v: unknown, fallback = '') => String(v ?? '').trim() || fallback;
+
+export async function fetchDmaSnapshot(): Promise<DmaSnapshot> {
+  const s = dmaSettings();
+  const table = tableName(s.table);
+  const token = await accessToken();
+  return withConnection(token, async (query) => {
+    const cols = await query(`SELECT LOWER(c.name) AS name FROM sys.columns c WHERE c.object_id = OBJECT_ID('${s.table.replace(/'/g, '')}')`);
+    if (!cols.length) throw new Error(`Tabel ${s.table} tidak ditemukan atau service principal tidak punya akses baca.`);
+    const c = pickColumns(new Set(cols.map((r) => String(r.name))));
+    const valid = `${CPD} AND [date] IS NOT NULL AND ${c.dbp} IS NOT NULL`;
+    const [{ max_date }] = await query(`SELECT CONVERT(varchar(10), MAX([date]), 23) AS max_date FROM ${table} WHERE ${valid}`);
+    const maxDate = max_date ? String(max_date) : null;
+    if (!maxDate) return { syncedAt: new Date().toISOString(), table: s.table, maxDate: null, daily: [], monthly: [] };
+    const anchor = new Date(`${maxDate.slice(0, 7)}-01T00:00:00Z`);
+    const prevMonth = ymd(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() - 1, 1)));
+    const yearAgo = ymd(new Date(Date.UTC(anchor.getUTCFullYear() - 1, anchor.getUTCMonth(), 1)));
+
+    const daily = (await query(`SELECT d, region, branch, channel, CAST(SUM(v) AS float) AS net, CAST(SUM(q) AS float) AS qty FROM (
+        SELECT CONVERT(varchar(10), [date], 23) AS d, UPPER(LTRIM(RTRIM(region))) AS region, LTRIM(RTRIM(branch_name)) AS branch,
+          UPPER(LTRIM(RTRIM(channel))) AS channel, ${c.dbp} AS v, COALESCE(${c.qty}, 0) AS q
+        FROM ${table} WHERE ${valid} AND [date] >= '${prevMonth}') x
+      GROUP BY d, region, branch, channel`)).map((r): DmaDaily => ({
+      date: txt(r.d), region: txt(r.region, 'UNMAPPED'), branch: txt(r.branch, 'UNMAPPED'), channel: txt(r.channel, 'OTHERS'), net: num(r.net), qty: num(r.qty),
+    }));
+
+    const monthly = (await query(`SELECT p, region, channel, category, CAST(SUM(v) AS float) AS net FROM (
+        SELECT CONVERT(varchar(7), [date], 23) AS p, UPPER(LTRIM(RTRIM(region))) AS region, UPPER(LTRIM(RTRIM(channel))) AS channel,
+          LTRIM(RTRIM(${c.category})) AS category, ${c.dbp} AS v
+        FROM ${table} WHERE ${valid} AND [date] >= '${yearAgo}') x
+      GROUP BY p, region, channel, category`)).map((r): DmaMonthly => ({
+      period: txt(r.p), region: txt(r.region, 'UNMAPPED'), channel: txt(r.channel, 'OTHERS'), category: txt(r.category, 'Lainnya'), net: num(r.net),
+    }));
+
+    return { syncedAt: new Date().toISOString(), table: s.table, maxDate, daily, monthly };
+  });
+}
+
+/** Pulls a fresh snapshot and stores it; on failure the last good snapshot stays and the error is recorded. */
+export async function syncDma(): Promise<DmaStore> {
+  const store = await loadDma();
+  const lastAttempt = new Date().toISOString();
+  if (!dmaConfigured()) {
+    const next = { ...store, lastAttempt, ok: false, error: `Belum dikonfigurasi: ${dmaMissingEnv().join(', ')}` };
+    await saveDma(next);
+    return next;
+  }
+  try {
+    const snapshot = await fetchDmaSnapshot();
+    const next: DmaStore = { snapshot, lastAttempt, ok: true };
+    await saveDma(next);
+    return next;
+  } catch (error) {
+    const next: DmaStore = { ...store, lastAttempt, ok: false, error: error instanceof Error ? error.message.slice(0, 400) : String(error) };
+    await saveDma(next);
+    return next;
+  }
+}

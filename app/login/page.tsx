@@ -14,13 +14,9 @@ export default async function LoginPage() {
   const showDemo = process.env.SHOW_DEMO_ACCOUNTS === 'true';
   const pickRole = (role: string, pred: (u: (typeof db.users)[number]) => boolean = () => true) => db.users.find((u) => u.role === role && pred(u));
   const demo = [
-    pickRole('salesman', (u) => u.areaId === 'A3'),
-    pickRole('supervisor', (u) => u.areaId === 'A3'),
-    pickRole('asm', (u) => u.areaId === 'A3'),
-    pickRole('rsm', (u) => u.regionId === 'R2'),
-    pickRole('nsm'),
-    pickRole('admin'),
-  ].filter((u) => showDemo && u).map((u) => ({ username: u!.username, label: ROLE_LABEL[u!.role], name: u!.name }));
+    pickRole('tm'),
+    ...db.users.filter((u) => u.role === 'brm'),
+  ].filter((u) => showDemo && u).map((u) => ({ username: u!.username, label: u!.role === 'brm' ? `BRM ${db.regions.find((r) => r.id === u!.regionId)?.name.split(/[ ,(]/)[0]}` : ROLE_LABEL[u!.role], name: u!.name }));
   return (
     <main className="login-page">
       <section className="login-brand-panel">
