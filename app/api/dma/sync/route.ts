@@ -11,7 +11,7 @@ export async function POST() {
   if (!user || !can.admin(user)) return NextResponse.json({ error: 'Hanya Trade Marketing.' }, { status: 403 });
   const store = await syncDma();
   return NextResponse.json(
-    { ok: !!store.ok, maxDate: store.snapshot?.maxDate ?? null, daily: store.snapshot?.daily.length ?? 0, monthly: store.snapshot?.monthly.length ?? 0, error: store.error },
+    { ok: !!store.ok, maxDate: store.snapshot?.maxDate ?? null, daily: store.snapshot?.daily.length ?? 0, monthly: store.snapshot?.monthly.length ?? 0, profile: store.snapshot?.profile, error: store.error },
     { status: store.ok ? 200 : 502 },
   );
 }

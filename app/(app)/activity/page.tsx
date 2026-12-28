@@ -7,8 +7,9 @@ import { compliance, isOverdue } from '@/lib/analytics.ts';
 import { addDays, dayName, fmtShort, fmtPeriod, periodOf, today, weekStart } from '@/lib/dates.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
 import { dueLabel, outletOptions, regionFilter, regionOptions, toTodo, userName } from '@/lib/view.ts';
+import { dummyFlags } from '@/lib/view.ts';
 import type { User } from '@/lib/types.ts';
-import { Badge, Panel } from '@/components/ui';
+import { Badge, Dummy, Panel } from '@/components/ui';
 import { TodoList } from '@/components/todo-list';
 import { AddOpportunityButton, AddPlanButton, AddProspectButton, AddTodoButton, OpportunityStatus, ProgressControl, StageAdvance } from '@/components/forms';
 
@@ -56,7 +57,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: SP 
 
   return <div className="page">
     <div className="hero-row">
-      <div><p className="section-kicker">Go-to-Market activity{region ? ` · ${db.regions.find((r) => r.id === region)?.name}` : isTm ? ' · semua region' : ''}</p><h2>Rencana & realisasi lapangan</h2></div>
+      <div><p className="section-kicker">Go-to-Market activity{region ? ` · ${db.regions.find((r) => r.id === region)?.name}` : isTm ? ' · semua region' : ''}</p><h2>Rencana & realisasi lapangan</h2>{dummyFlags(db).operational && <p className="dummy-note"><sup className="dummy-mark">*</sup> To-do, action plan, opportunity & prospek yang ada sekarang masih contoh (demo){dummyFlags(db).dma ? '; outlet & penjualannya sudah dari DMA, pembagian outlet ke salesman masih dummy' : ''}.</p>}</div>
     </div>
     {isTm && <div className="chips region-filter" role="group" aria-label="Filter region">
       <Link className={`chip ${!region ? 'active' : ''}`} href={`/activity?tab=${tab}`}>Semua region</Link>
@@ -135,7 +136,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: SP 
         const visited = outlets.filter((o) => visitedThisWeek.has(o.id)).length;
         return <section key={s.id} className="panel salesman-block">
           <div className="panel-head">
-            <div><h3>{s.name}</h3><p>{s.channel} · {db.areas.find((a) => a.id === s.areaId)?.name} · {outlets.length} outlet · {outlets.filter((o) => o.isTop).length} TOP</p></div>
+            <div><h3>{s.name}<Dummy on={dummyFlags(db).salesmen} why="Salesman & pembagian outletnya masih dummy" /></h3><p>{s.channel} · {db.areas.find((a) => a.id === s.areaId)?.name} · {outlets.length} outlet · {outlets.filter((o) => o.isTop).length} TOP</p></div>
             <span className="status pending">{visited}/{outlets.length} dikunjungi 7 hari terakhir</span>
           </div>
           <div className="outlet-cards">

@@ -4,11 +4,12 @@ import { requireUser } from '@/lib/auth.ts';
 import { loadDb, loadDma } from '@/lib/store.ts';
 import { dmaSummary } from '@/lib/dma-view.ts';
 import { can } from '@/lib/permissions.ts';
-import { breakdowns, comparisons, drillRows, kpiFor, nodeSalesmen, salesFor, trendFor, type Level } from '@/lib/analytics.ts';
+import { breakdowns, comparisons, drillRows, kpiFor, nodeSalesmen, outletFacts, trendFor, type Level } from '@/lib/analytics.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
 import { fmtShort, fmtPeriod, periodOf } from '@/lib/dates.ts';
 import type { Channel, User, Database } from '@/lib/types.ts';
-import { Bar, KpiCard, Panel, StatusBadge } from '@/components/ui';
+import { Bar, Dummy, DummyNote, KpiCard, Panel, StatusBadge } from '@/components/ui';
+import { dummyFlags } from '@/lib/view.ts';
 import { TrendChart } from '@/components/charts';
 import { PrintButton } from '@/components/print-button';
 
@@ -71,6 +72,10 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
   const maxBrand = Math.max(1, ...bd.brands.map((b) => b.value));
   const maxSku = Math.max(1, ...bd.skus.map((b) => b.value));
   const outOfScope = salesmen.size === 0;
+  // * = placeholder: targets (and what derives from them); below area level also the salesman split of real sales.
+  const dz = dummyFlags(db);
+  const actDummy = dz.actual || (level === 'salesman' && dz.salesmen);
+  const tgtDummy = dz.targets || actDummy;
 
   // DMA secondary sales (Fabric) for the region in view — national, region or the area's region.
   const dmaStore = level === 'salesman' ? null : await loadDma();
@@ -82,15 +87,14 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
 
   // Outlet-level view for a single salesman (RA-01/RA-02 drill target).
   const outletRows = level === 'salesman' && !outOfScope ? (() => {
-    const sales = salesFor(db, salesmen);
     const focus = db.skus.filter((s) => s.isFocus);
     return db.outlets.filter((o) => o.salesmanId === id && o.status === 'existing').map((o) => {
-      const mine = sales.filter((s) => s.outletId === o.id);
+      const f = outletFacts(db, o.id);
       return {
         o,
-        value: mine.reduce((a, s) => a + s.value, 0),
-        last: mine.map((s) => s.date).sort().at(-1),
-        missingFocus: focus.filter((f) => !mine.some((s) => s.skuId === f.id)).map((f) => f.name.split(' ').slice(0, 3).join(' ')),
+        value: f.mtd,
+        last: f.last ?? undefined,
+        missingFocus: focus.filter((x) => !f.skus.includes(x.id)).map((x) => x.name.split(' ').slice(0, 3).join(' ')),
       };
     }).sort((a, b) => Number(b.o.isTop) - Number(a.o.isTop) || b.value - a.value);
   })() : [];
@@ -110,10 +114,10 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
     <div className="hero-row">
       <div>
         <p className="section-kicker">Sales daily tracking · {fmtPeriod(period)}</p>
-        <h2>{nodeName(db, level, id)}{channel ? ` · ${channel}` : ''}</h2>
+        <h2>{nodeName(db, level, id)}{level === 'salesman' && <Dummy on={dz.salesmen} why="Salesman & pembagian outletnya masih dummy" />}{channel ? ` · ${channel}` : ''}</h2>
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} className="no-print">
-        <StatusBadge status={k.status} />
+        <StatusBadge status={k.status} dummy={tgtDummy} />
         <a className="btn sm" href={`/api/export?level=${level}&id=${id ?? ''}&channel=${channel ?? ''}&by=${by}`}><Download />Excel</a>
         <PrintButton />
         {can.createCoaching(user) && (k.status === 'at_risk' || k.status === 'off_track') && level !== 'national' &&
@@ -124,21 +128,21 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
     {outOfScope ? <Panel><p className="empty">Data di luar scope Anda.</p></Panel> : <>
       {/* ST-01 KPI cards */}
       <div className="kpi-grid seven">
-        <KpiCard lead label="Target bulan" value={fmtIdr(k.target)} icon={<Target size={12} />} note={`${k.total} hari kerja`} />
-        <KpiCard label="Actual MTD" value={fmtIdr(k.actual)} icon={<Wallet size={12} />} note={`s/d ${fmtShort(db.dataAsOf)}`} />
-        <KpiCard label="Achievement" value={fmtPct(k.achievementPct)} icon={<Activity size={12} />} note={`pro-rata ${fmtPct((k.elapsed / k.total) * 100, 0)}`} />
-        <KpiCard label="Gap to target" value={fmtIdr(k.gap)} icon={<CalendarDays size={12} />} note={`${k.total - k.elapsed} hari kerja tersisa`} />
-        <KpiCard label="Run rate / hari" value={fmtIdr(k.runRate)} icon={<Gauge size={12} />} note={`${k.elapsed} hari kerja berjalan`} />
-        <KpiCard label="Required run rate" value={fmtIdr(k.requiredRunRate)} tone={k.requiredRunRate > k.runRate * 1.1 ? 'amber' : undefined} icon={<Gauge size={12} />} note={k.runRate ? `${fmtPct((k.requiredRunRate / k.runRate) * 100, 0)} dari run rate` : undefined} />
-        <KpiCard label="Projected achievement" value={fmtPct(k.projectedPct)} tone={k.status === 'off_track' ? 'red' : k.status === 'at_risk' ? 'amber' : undefined} icon={<TrendingUp size={12} />} note={fmtIdr(k.projected)} />
-        <KpiCard label="vs bulan lalu / tahun lalu" value={cmp.lastMonth ? `${k.projected >= cmp.lastMonth ? '+' : '−'}${fmtPct(Math.abs((k.projected / cmp.lastMonth - 1) * 100), 0)}` : '—'} icon={<CalendarDays size={12} />} note={cmp.lastYear ? `YoY ${k.projected >= cmp.lastYear ? '+' : '−'}${fmtPct(Math.abs((k.projected / cmp.lastYear - 1) * 100), 0)} (projected vs actual)` : undefined} />
+        <KpiCard lead dummy={dz.targets} label="Target bulan" value={fmtIdr(k.target)} icon={<Target size={12} />} note={`${k.total} hari kerja`} />
+        <KpiCard dummy={actDummy} label={dz.dma ? 'Actual MTD (DMA)' : 'Actual MTD'} value={fmtIdr(k.actual)} icon={<Wallet size={12} />} note={`s/d ${fmtShort(db.dataAsOf)}`} />
+        <KpiCard dummy={tgtDummy} label="Achievement" value={fmtPct(k.achievementPct)} icon={<Activity size={12} />} note={`pro-rata ${fmtPct((k.elapsed / k.total) * 100, 0)}`} />
+        <KpiCard dummy={tgtDummy} label="Gap to target" value={fmtIdr(k.gap)} icon={<CalendarDays size={12} />} note={`${k.total - k.elapsed} hari kerja tersisa`} />
+        <KpiCard dummy={actDummy} label="Run rate / hari" value={fmtIdr(k.runRate)} icon={<Gauge size={12} />} note={`${k.elapsed} hari kerja berjalan`} />
+        <KpiCard dummy={tgtDummy} label="Required run rate" value={fmtIdr(k.requiredRunRate)} tone={k.requiredRunRate > k.runRate * 1.1 ? 'amber' : undefined} icon={<Gauge size={12} />} note={k.runRate ? `${fmtPct((k.requiredRunRate / k.runRate) * 100, 0)} dari run rate` : undefined} />
+        <KpiCard dummy={tgtDummy} label="Projected achievement" value={fmtPct(k.projectedPct)} tone={k.status === 'off_track' ? 'red' : k.status === 'at_risk' ? 'amber' : undefined} icon={<TrendingUp size={12} />} note={fmtIdr(k.projected)} />
+        <KpiCard dummy={actDummy} label="vs bulan lalu / tahun lalu" value={cmp.lastMonth ? `${k.projected >= cmp.lastMonth ? '+' : '−'}${fmtPct(Math.abs((k.projected / cmp.lastMonth - 1) * 100), 0)}` : '—'} icon={<CalendarDays size={12} />} note={cmp.lastYear ? `YoY ${k.projected >= cmp.lastYear ? '+' : '−'}${fmtPct(Math.abs((k.projected / cmp.lastYear - 1) * 100), 0)} (projected vs actual)` : undefined} />
       </div>
 
       <div className="grid-2">
-        <Panel title="Daily trend MTD" sub="Actual kumulatif vs target pro-rata per hari kerja">
-          <TrendChart data={trend} />
+        <Panel title="Daily trend MTD" sub={<>Actual kumulatif{dz.dma ? ' (DMA)' : ''}<Dummy on={actDummy} /> vs target pro-rata<Dummy on={dz.targets} /> per hari kerja</>}>
+          <TrendChart data={trend} targetDummy={dz.targets} />
         </Panel>
-        <Panel title="Breakdown" sub="Per brand & outlet group (ST-05)">
+        <Panel title="Breakdown" sub={dz.dma ? 'Per kategori DMA & TOP outlet (ST-05)' : 'Per brand & outlet group (ST-05)'}>
           {bd.brands.map((b) => <div key={b.name} className="hbar-row"><span className="name">{b.name}</span><Bar pct={(b.value / maxBrand) * 100} /><span className="val">{fmtIdr(b.value)}</span></div>)}
           <div style={{ borderTop: '1px solid var(--line)', marginTop: 10, paddingTop: 10 }}>
             <div className="hbar-row"><span className="name">TOP outlet</span><Bar pct={(bd.top / Math.max(bd.top + bd.other, 1)) * 100} /><span className="val">{fmtPct((bd.top / Math.max(bd.top + bd.other, 1)) * 100, 0)}</span></div>
@@ -160,12 +164,12 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
         <div className="drill">
           {rows.map((r) => {
             const inner = <>
-              <div className="name"><strong>{r.name}</strong><small>{r.sub ?? `Target ${fmtIdr(r.kpi.target)}`}</small></div>
+              <div className="name"><strong>{r.name}{childLevel === 'salesman' && <Dummy on={dz.salesmen} why="Salesman & pembagian outletnya masih dummy" />}</strong><small>{dz.dma ? <>Actual {fmtIdr(r.kpi.actual)}<Dummy on={dz.actual || (childLevel === 'salesman' && dz.salesmen)} /> · target {fmtIdr(r.kpi.target)}<Dummy on={dz.targets} /></> : r.sub ?? `Target ${fmtIdr(r.kpi.target)}`}</small></div>
               <div className="barcell"><Bar pct={r.kpi.achievementPct} tone={r.kpi.status} marker={(r.kpi.elapsed / r.kpi.total) * 100} /></div>
-              <div className="metric key"><b>{fmtPct(r.kpi.achievementPct)}</b><small>Ach.</small></div>
-              <div className="metric"><b>{fmtPct(r.kpi.projectedPct)}</b><small>Projected</small></div>
-              <div className="metric opt"><b>{fmtIdr(r.kpi.gap)}</b><small>Gap</small></div>
-              <StatusBadge status={r.kpi.status} />
+              <div className="metric key"><b>{fmtPct(r.kpi.achievementPct)}<Dummy on={tgtDummy || (childLevel === 'salesman' && dz.salesmen)} /></b><small>Ach.</small></div>
+              <div className="metric"><b>{fmtPct(r.kpi.projectedPct)}<Dummy on={tgtDummy || (childLevel === 'salesman' && dz.salesmen)} /></b><small>Projected</small></div>
+              <div className="metric opt"><b>{fmtIdr(r.kpi.gap)}<Dummy on={tgtDummy || (childLevel === 'salesman' && dz.salesmen)} /></b><small>Gap</small></div>
+              <StatusBadge status={r.kpi.status} dummy={tgtDummy || (childLevel === 'salesman' && dz.salesmen)} />
             </>;
             return childLevel === 'distributor'
               ? <div key={r.id} className="drill-row">{inner}</div>
@@ -175,7 +179,7 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
         </div>
       </section>}
 
-      {level === 'salesman' && <Panel className="mt" title="Outlet" sub="TOP outlet ★ di atas · focus SKU yang belum diambil · klik outlet untuk riwayat aktivitas">
+      {level === 'salesman' && <Panel className="mt" title="Outlet" sub={<>{dz.dma ? 'Customer DMA (penjualan asli) · pembagian ke salesman masih dummy' : 'TOP outlet ★ di atas'}<Dummy on={dz.salesmen} /> · focus SKU<Dummy on={dz.focus} why="Focus SKU contoh — atur di Admin" /> yang belum diambil · klik outlet untuk riwayat aktivitas</>}>
         <div className="table-wrap"><table className="data">
           <thead><tr><th>Outlet</th><th>Channel</th><th className="num">Actual MTD</th><th>Order terakhir</th><th>Focus SKU belum diambil</th></tr></thead>
           <tbody>{outletRows.map(({ o, value, last, missingFocus }) => <tr key={o.id}>
@@ -200,12 +204,13 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
           {dma.rows.map((row) => <div key={row.key} className="hbar-row"><span className="name">{level === 'national' ? regionNameByCode.get(row.key) ?? row.key : row.key}</span><Bar pct={(row.mtd / maxDma) * 100} /><span className="val">{fmtIdr(row.mtd)} <small style={{ color: 'var(--muted)' }}>{pctChange(row.mtd, row.prev)}</small></span></div>)}
           {!dma.rows.length && <p className="empty">Tidak ada transaksi DMA untuk region ini.</p>}
           <div className="chips" style={{ marginTop: 12 }}>{dma.channels.map((c) => <span key={c.key} className="chip">{c.key} · {fmtIdr(c.mtd)}</span>)}</div>
-          <p className="panel-note">Persentase = MTD vs bulan lalu sampai tanggal yang sama. DMA tidak memuat salesman/outlet, jadi target & achievement di atas tetap dari data upload.</p>
+          <p className="panel-note">Persentase = MTD vs bulan lalu sampai tanggal yang sama. {dz.dma ? 'Angka actual di atas memakai data DMA yang sama; target masih dummy*.' : 'Angka di atas masih data demo/upload.'}</p>
         </> : <p className="empty">{dmaStore.error ? `Sync DMA gagal: ${dmaStore.error}` : 'Koneksi DMA (Fabric) belum diatur.'}{can.admin(user) ? <> <Link href="/admin#dma">Atur di Admin</Link></> : null}</p>}
       </Panel>}
 
-      <Panel className="mt" title="Per SKU" sub="Focus SKU ditandai">
-        {bd.skus.map((s) => <div key={s.id} className="hbar-row"><span className="name">{s.isFocus ? '★ ' : ''}{s.name}</span><Bar pct={(s.value / maxSku) * 100} /><span className="val">{fmtIdr(s.value)}</span></div>)}
+      <Panel className="mt" title="Per SKU" sub={<>{dz.dma ? `${bd.skus.length - (bd.skus.some((x) => x.id === 'S-OTHER') ? 1 : 0)} SKU terlaris DMA · ` : ''}Focus SKU ★<Dummy on={dz.focus} why="Focus SKU contoh — atur di Admin" /></>}>
+        {bd.skus.slice(0, 15).map((s) => <div key={s.id} className="hbar-row"><span className="name">{s.isFocus ? '★ ' : ''}{s.name}</span><Bar pct={(s.value / maxSku) * 100} /><span className="val">{fmtIdr(s.value)}</span></div>)}
+        <DummyNote show={tgtDummy || actDummy}>{dz.dma ? <>Data dummy: target, status & achievement (dihitung dari target dummy), nama salesman dan pembagian outlet per salesman. Actual, run rate, outlet, SKU dan perbandingan bulan lalu/tahun lalu = DMA s/d {fmtShort(db.dataAsOf)}.</> : 'Semua angka masih data demo (DMA belum tersinkron).'}</DummyNote>
         <p className="panel-note">Status muncul setelah hari kerja ke-{db.settings.statusFromWorkday}. On track ≥ {db.settings.onTrackPct}%, At risk {db.settings.atRiskPct}–{db.settings.onTrackPct}%, Off track &lt; {db.settings.atRiskPct}% (projected). Projection: run rate linear berbasis hari kerja efektif.</p>
       </Panel>
     </>}

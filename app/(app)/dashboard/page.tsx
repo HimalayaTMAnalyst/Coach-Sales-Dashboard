@@ -3,11 +3,12 @@ import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
 import { can, ROLE_LABEL, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
-import { compliance, isOverdue, kpiFor, salesFor } from '@/lib/analytics.ts';
+import { compliance, isOverdue, kpiFor, orderedOutlets } from '@/lib/analytics.ts';
 import { diffDays, fmtPeriod, periodOf, today } from '@/lib/dates.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
 import type { Database, User } from '@/lib/types.ts';
-import { KpiCard, Panel, StatusBadge, Bar } from '@/components/ui';
+import { KpiCard, Panel, StatusBadge, Bar, Dummy, DummyNote } from '@/components/ui';
+import { dummyFlags } from '@/lib/view.ts';
 import { MatrixChart } from '@/components/charts';
 
 interface Unit { id: string; name: string; href: string; salesmen: Set<string>; people: Set<string> }
@@ -35,10 +36,10 @@ export default async function DashboardPage() {
   const comp = compliance(db, scopeUserIds(db, user), 4, t);
   const monthStart = `${period}-01`;
 
+  const ordered = orderedOutlets(db);
   const rows = units.map((u) => {
     const k = kpiFor(db, u.salesmen);
-    const sales = salesFor(db, u.salesmen);
-    const silentTop = db.outlets.filter((o) => o.isTop && u.salesmen.has(o.salesmanId) && !sales.some((s) => s.outletId === o.id)).length;
+    const silentTop = db.outlets.filter((o) => o.isTop && u.salesmen.has(o.salesmanId) && !ordered.has(o.id)).length;
     const overduePlans = db.actionPlans.filter((p) => u.people.has(p.picId) && isOverdue(p, t)).length + db.coachingActions.filter((a) => u.people.has(a.picId) && isOverdue(a, t)).length;
     const alerts = silentTop + overduePlans + (k.status === 'at_risk' || k.status === 'off_track' ? 1 : 0);
     const c = comp.filter((r) => u.salesmen.has(r.user.id));
@@ -79,25 +80,29 @@ export default async function DashboardPage() {
   const fbDueAll = sess.filter((s) => s.feedbackAt || diffDays(s.date, t) > 2);
   const fbAll = fbDueAll.length ? (fbDueAll.filter((s) => s.feedbackAt && diffDays(s.date, s.feedbackAt.slice(0, 10)) <= 2).length / fbDueAll.length) * 100 : 0;
   const tops = db.outlets.filter((o) => o.isTop && scopeSalesmen(db, user).has(o.salesmanId));
-  const allSales = salesFor(db, scopeSalesmen(db, user));
-  const topOrdered = tops.length ? (tops.filter((o) => allSales.some((s) => s.outletId === o.id)).length / tops.length) * 100 : 0;
+  const topOrdered = tops.length ? (tops.filter((o) => ordered.has(o.id)).length / tops.length) * 100 : 0;
   const total = kpiFor(db, scopeSalesmen(db, user));
   const ranked = [...rows].sort((a, b) => b.k.projectedPct - a.k.projectedPct);
+  // * = placeholder: targets (+ achievement/projected/status), salesman units (their outlet split), demo activity & coaching.
+  const dz = dummyFlags(db);
+  const unitDummy = label === 'Salesman' && dz.salesmen;
+  const actDummy = dz.actual || unitDummy;
+  const tgtDummy = dz.targets || actDummy;
   const heat = (v: number | null, good: number, mid: number) => (v === null ? 'none' : v >= good ? 'good' : v >= mid ? 'mid' : 'bad');
 
   return <div className="page">
     <div className="hero-row"><div><p className="section-kicker">Management dashboard · {fmtPeriod(period)}</p><h2>Performance & effectiveness per {label.toLowerCase()}</h2></div></div>
 
     <div className="kpi-grid">
-      <KpiCard lead label="Achievement MTD" value={fmtPct(total.achievementPct)} note={`${fmtIdr(total.actual)} / ${fmtIdr(total.target)}`} />
-      <KpiCard label="Projected" value={fmtPct(total.projectedPct)} tone={total.status === 'off_track' ? 'red' : total.status === 'at_risk' ? 'amber' : undefined} note={`gap ${fmtIdr(total.gap)}`} />
-      <KpiCard label={`${label} at risk / off track`} value={`${rows.filter((r) => r.k.status === 'at_risk' || r.k.status === 'off_track').length} / ${rows.length}`} tone={rows.some((r) => r.k.status === 'off_track') ? 'red' : undefined} note="berdasarkan projected" />
+      <KpiCard lead dummy={dz.targets || dz.actual} label="Achievement MTD" value={fmtPct(total.achievementPct)} note={`${fmtIdr(total.actual)} / ${fmtIdr(total.target)}`} />
+      <KpiCard dummy={dz.targets || dz.actual} label="Projected" value={fmtPct(total.projectedPct)} tone={total.status === 'off_track' ? 'red' : total.status === 'at_risk' ? 'amber' : undefined} note={`gap ${fmtIdr(total.gap)}`} />
+      <KpiCard dummy={tgtDummy} label={`${label} at risk / off track`} value={`${rows.filter((r) => r.k.status === 'at_risk' || r.k.status === 'off_track').length} / ${rows.length}`} tone={rows.some((r) => r.k.status === 'off_track') ? 'red' : undefined} note="berdasarkan projected" />
       <KpiCard label="Alert aktif" value={String(rows.reduce((a, r) => a + r.alerts, 0))} note="TOP outlet, overdue, early warning" />
     </div>
 
     <Panel className="mt" title={`${label} scorecard`} sub="MD-01 · achievement, projected, status, alert aktif">
       <div className="table-wrap"><table className="data">
-        <thead><tr><th>{label}</th><th className="num">Target</th><th className="num">Actual</th><th>Achievement</th><th className="num">Projected</th><th>Status</th><th className="num">Alert</th></tr></thead>
+        <thead><tr><th>{label}<Dummy on={unitDummy} why="Salesman & pembagian outletnya masih dummy" /></th><th className="num">Target<Dummy on={dz.targets} /></th><th className="num">Actual{dz.dma ? ' (DMA)' : ''}<Dummy on={actDummy} /></th><th>Achievement<Dummy on={tgtDummy} /></th><th className="num">Projected<Dummy on={tgtDummy} /></th><th>Status<Dummy on={tgtDummy} /></th><th className="num">Alert</th></tr></thead>
         <tbody>{rows.map((r) => <tr key={r.id}>
           <td><Link href={r.href}>{r.name}</Link></td>
           <td className="num">{fmtIdr(r.k.target)}</td><td className="num">{fmtIdr(r.k.actual)}</td>
@@ -112,19 +117,19 @@ export default async function DashboardPage() {
     </Panel>
 
     <div className="grid-2 even">
-      <Panel title="Activity effectiveness" sub="MD-02 · compliance 4 minggu & realisasi MTD">
+      <Panel title="Activity effectiveness" sub={<>MD-02 · compliance 4 minggu & realisasi MTD<Dummy on={dz.operational} why="Aktivitas contoh (demo) sampai BRM mulai mencatat" /></>}>
         <div className="table-wrap"><table className="data">
           <thead><tr><th>{label}</th><th className="num">Compliance</th><th className="num">Visit</th><th className="num">Follow-up</th><th className="num">Outlet baru</th></tr></thead>
           <tbody>{rows.map((r) => <tr key={r.id}><td>{r.name}</td><td className="num"><span className={`heat ${heat(r.compliance, 85, 65)}`}>{r.compliance.toFixed(0)}%</span></td><td className="num">{r.visits}</td><td className="num">{r.followups}</td><td className="num">{r.registered}</td></tr>)}</tbody>
         </table></div>
       </Panel>
-      <Panel title="Achievement vs activity" sub="MD-04 · aktivitas tinggi tapi hasil rendah ada di kanan-bawah">
+      <Panel title="Achievement vs activity" sub={<>MD-04 · aktivitas tinggi tapi hasil rendah ada di kanan-bawah<Dummy on={tgtDummy || dz.operational} /></>}>
         <MatrixChart threshold={db.settings.atRiskPct} data={rows.map((r) => ({ name: r.name.replace(/^Tim /, ''), compliance: r.compliance, achievement: r.k.projectedPct, status: r.k.status }))} />
         <p className="panel-note">Warna = status (dengan label di tabel scorecard). Garis putus: threshold projected {db.settings.atRiskPct}% & compliance 80%.</p>
       </Panel>
     </div>
 
-    <Panel className="mt" title="Coaching effectiveness" sub="MD-03 · per coach">
+    <Panel className="mt" title="Coaching effectiveness" sub={<>MD-03 · per coach<Dummy on={dz.operational} why="Sesi coaching contoh (demo) sampai BRM mulai mencatat" /></>}>
       <div className="table-wrap"><table className="data">
         <thead><tr><th>Coach</th><th className="num">Sesi bulan ini</th><th className="num">Action plan tepat waktu</th><th className="num">Overdue</th><th className="num">Feedback ≤ 2 hari</th><th className="num">Rating</th></tr></thead>
         <tbody>{coachRows.map((r) => <tr key={r.c.id}>
@@ -139,11 +144,11 @@ export default async function DashboardPage() {
     </Panel>
 
     <div className="grid-2 even">
-      <Panel title="Ranking" sub="MD-05 · berdasarkan projected achievement">
+      <Panel title="Ranking" sub={<>MD-05 · berdasarkan projected achievement<Dummy on={tgtDummy} /></>}>
         {ranked.map((r, i) => <div key={r.id} className="hbar-row"><span className="name">{i + 1}. {r.name}</span><Bar pct={Math.min(r.k.projectedPct, 130) / 1.3} tone={r.k.status} marker={db.settings.onTrackPct / 1.3} /><span className="val">{fmtPct(r.k.projectedPct, 0)}</span></div>)}
         <p className="panel-note">Garis = {db.settings.onTrackPct}% (skala 0–130%).</p>
       </Panel>
-      <Panel title="Success metrics" sub="Target PRD 3 bulan setelah rollout">
+      <Panel title="Success metrics" sub={<>Target PRD 3 bulan setelah rollout<Dummy on={dz.operational} why="Dihitung dari aktivitas & coaching contoh" /></>}>
         <div className="list">
           {[
             ['Coaching session per BRM / bulan', avgSessions.toFixed(1), '≥ 4 sesi', avgSessions >= 4],
@@ -159,5 +164,6 @@ export default async function DashboardPage() {
         </div>
       </Panel>
     </div>
+    <DummyNote show={tgtDummy || dz.operational}>{dz.dma ? <>Data dummy: target (dan achievement / projected / status yang dihitung darinya){unitDummy ? ', salesman & pembagian outletnya' : ''}, serta aktivitas & coaching contoh. Actual = DMA s/d {db.dataAsOf}.</> : 'Semua angka masih data demo (DMA belum tersinkron).'}</DummyNote>
   </div>;
 }

@@ -5,7 +5,7 @@ import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
 import { can, ROLE_LABEL } from '@/lib/permissions.ts';
 import { buildQuickLog } from '@/lib/view.ts';
-import { fmtDate, periodOf, today } from '@/lib/dates.ts';
+import { diffDays, fmtDate, periodOf, today } from '@/lib/dates.ts';
 import { elapsedWorkingDays, workingDays } from '@/lib/kpi.ts';
 import { RuntimeProvider, OfflineBanner } from '@/components/runtime';
 import { BottomNav, Fab, PageTitle, SidebarNav, UnreadBell } from '@/components/nav';
@@ -58,7 +58,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </div>
           </header>
           <div className="freshness-banner">
-            <span><span className="status-dot" />Data sales s/d <b>{fmtDate(db.dataAsOf)}</b> (H-1)</span>
+            <span><span className="status-dot" />{db.master === 'dma' ? 'Data DMA' : 'Data sales (demo)'} s/d <b>{fmtDate(db.dataAsOf)}</b> (H-{Math.max(diffDays(db.dataAsOf, t), 0)})</span>
             <span>Hari kerja ke-{d} dari {D}</span>
           </div>
           <OfflineBanner />

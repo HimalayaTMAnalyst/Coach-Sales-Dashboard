@@ -7,6 +7,7 @@ import { isOverdue } from '@/lib/analytics.ts';
 import { fmtShort, today } from '@/lib/dates.ts';
 import { fmtPct } from '@/lib/kpi.ts';
 import { dueLabel, sessionState, userName } from '@/lib/view.ts';
+import { dummyFlags } from '@/lib/view.ts';
 import type { CoachingSession } from '@/lib/types.ts';
 import { Badge, Panel, initials } from '@/components/ui';
 import { ProgressControl } from '@/components/forms';
@@ -37,7 +38,7 @@ export default async function CoachingPage({ searchParams }: { searchParams: SP 
   return <div className="page">
     <div className="hero-row">
       <div><p className="section-kicker">Sales coaching</p><h2>Coaching yang accountable</h2>
-        <p className="lede">BRM membuat sesi untuk salesman (dan mengisi jawaban salesman) · Trade Marketing coaching BRM → checklist & action plan → feedback → update progress → coach review & close.</p></div>
+        <p className="lede">BRM membuat sesi untuk salesman (dan mengisi jawaban salesman) · Trade Marketing coaching BRM → checklist & action plan → feedback → update progress → coach review & close.</p>{dummyFlags(db).operational && <p className="dummy-note"><sup className="dummy-mark">*</sup> Sesi & action plan coaching yang ada sekarang masih contoh (demo), termasuk nama salesman.</p>}</div>
       {isCoach && <Link className="btn primary" href="/coaching/new"><NotebookPen />Sesi baru</Link>}
     </div>
     <nav className="tabs">{tabs.map(([k, l]) => <Link key={k} href={`/coaching?tab=${k}`} className={tab === k ? 'active' : ''}>{l}{k === 'coached' && waitingMine > 0 && <span className="count">{waitingMine}</span>}</Link>)}</nav>

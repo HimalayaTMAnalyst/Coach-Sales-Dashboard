@@ -129,7 +129,8 @@ export function JobControls() {
   return <div style={{ display: 'grid', gap: 10 }}>
     <p className="panel-note" style={{ marginTop: 0 }}>Produksi: jalankan <code>POST /api/jobs/run</code> via cron setiap hari kerja 06.00 WIB dengan header <code>x-cron-secret</code>.</p>
     <button className="btn" disabled={Boolean(busy)} onClick={() => call('/api/jobs/run', 'Alert dihitung ulang')}>{busy === '/api/jobs/run' ? <LoaderCircle className="spin" /> : <Play />}Jalankan alert job sekarang</button>
-    <button className="btn danger" disabled={Boolean(busy)} onClick={() => confirm('Reset semua data ke demo awal? Semua input akan hilang.') && call('/api/admin/reset', 'Data demo di-reset')}><RotateCcw />Reset data demo</button>
+    <button className="btn" disabled={Boolean(busy)} onClick={() => confirm('Hapus semua to-do, action plan, opportunity, prospek dan sesi coaching contoh? Master data (outlet, salesman, target) tetap.') && call('/api/admin/clear-demo', 'Data contoh dihapus')}><RotateCcw />Hapus data contoh (go-live)</button>
+    <button className="btn danger" disabled={Boolean(busy)} onClick={() => confirm('Bangun ulang semua data dari DMA terakhir (atau demo)? Semua input akan hilang.') && call('/api/admin/reset', 'Data dibangun ulang')}><RotateCcw />Reset & bangun ulang data</button>
   </div>;
 }
 

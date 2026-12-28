@@ -6,8 +6,8 @@ import { can, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
 import { drillRows, isOverdue, kpiFor, type Level } from '@/lib/analytics.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
 import { fmtDate, today, addDays } from '@/lib/dates.ts';
-import { dueLabel, toTodo } from '@/lib/view.ts';
-import { Badge, Bar, KpiCard, Panel, StatusBadge } from '@/components/ui';
+import { dueLabel, dummyFlags, toTodo } from '@/lib/view.ts';
+import { Badge, Bar, Dummy, DummyNote, KpiCard, Panel, StatusBadge } from '@/components/ui';
 import { TodoList } from '@/components/todo-list';
 
 export default async function HomePage() {
@@ -42,6 +42,8 @@ export default async function HomePage() {
   const level: Level = user.role === 'tm' ? 'national' : 'region';
   const rows = drillRows(db, user, level, user.role === 'tm' ? null : user.regionId, null).rows;
   const toneOf = (s: string) => (s === 'off_track' ? 'red' : s === 'at_risk' ? 'amber' : undefined);
+  const dz = dummyFlags(db);
+  const tgt = dz.targets || dz.actual;
 
   return <div className="page">
     <div className="hero-row">
@@ -56,19 +58,19 @@ export default async function HomePage() {
 
     <Link href="/sales" className="hero-kpi" style={{ textDecoration: 'none', color: 'inherit' }}>
       <div>
-        <div className="label">Achievement MTD</div>
+        <div className="label">Achievement MTD<Dummy on={tgt} why="Dihitung dari target dummy" /></div>
         <div className="big">{fmtPct(k.achievementPct)}</div>
-        <div className="meta">{fmtIdr(k.actual)} dari target {fmtIdr(k.target)}</div>
+        <div className="meta">{fmtIdr(k.actual)}{dz.dma ? ' (DMA)' : <Dummy />} dari target {fmtIdr(k.target)}<Dummy on={dz.targets} /></div>
         <div style={{ marginTop: 12, maxWidth: 420 }}><Bar pct={k.achievementPct} tone={k.status} marker={(k.elapsed / k.total) * 100} /></div>
         <div className="meta" style={{ fontSize: 11 }}>Garis = pro-rata hari kerja ({k.elapsed}/{k.total})</div>
       </div>
-      <div className="side"><StatusBadge status={k.status} /><span className="meta">Projected <b>{fmtPct(k.projectedPct)}</b></span></div>
+      <div className="side"><StatusBadge status={k.status} dummy={tgt} /><span className="meta">Projected <b>{fmtPct(k.projectedPct)}</b><Dummy on={tgt} /></span></div>
     </Link>
 
     <div className="kpi-grid three" style={{ marginTop: 12 }}>
-      <KpiCard label="Gap to target" value={fmtIdr(Math.max(k.gap, 0))} icon={<Target size={12} />} />
-      <KpiCard label="Required run rate" value={fmtIdr(k.requiredRunRate)} note={`vs actual ${fmtIdr(k.runRate)}/hari`} icon={<Gauge size={12} />} tone={k.requiredRunRate > k.runRate * 1.1 ? 'amber' : undefined} />
-      <KpiCard label="Projected" value={fmtPct(k.projectedPct, 0)} note={fmtIdr(k.projected)} icon={<TrendingUp size={12} />} tone={toneOf(k.status)} />
+      <KpiCard dummy={tgt} label="Gap to target" value={fmtIdr(Math.max(k.gap, 0))} icon={<Target size={12} />} />
+      <KpiCard dummy={tgt} label="Required run rate" value={fmtIdr(k.requiredRunRate)} note={`vs actual ${fmtIdr(k.runRate)}/hari`} icon={<Gauge size={12} />} tone={k.requiredRunRate > k.runRate * 1.1 ? 'amber' : undefined} />
+      <KpiCard dummy={tgt} label="Projected" value={fmtPct(k.projectedPct, 0)} note={fmtIdr(k.projected)} icon={<TrendingUp size={12} />} tone={toneOf(k.status)} />
     </div>
 
     <div className="grid-2">
@@ -101,10 +103,11 @@ export default async function HomePage() {
       <div className="list">{rows.map((r) => (
         <Link key={r.id} className="list-item" href={`/sales?level=${r.level}&id=${r.id}`}>
           <span className="avatar sm">{r.name.slice(0, 2).toUpperCase()}</span>
-          <div><div className="title">{r.name}</div><div className="sub">Ach {fmtPct(r.kpi.achievementPct)} · projected {fmtPct(r.kpi.projectedPct)} · gap {fmtIdr(Math.max(r.kpi.gap, 0))}</div></div>
-          <StatusBadge status={r.kpi.status} />
+          <div><div className="title">{r.name}</div><div className="sub">{dz.dma ? `Actual ${fmtIdr(r.kpi.actual)} · ` : ''}Ach {fmtPct(r.kpi.achievementPct)}<Dummy on={tgt} /> · projected {fmtPct(r.kpi.projectedPct)}<Dummy on={tgt} /> · gap {fmtIdr(Math.max(r.kpi.gap, 0))}<Dummy on={tgt} /></div></div>
+          <StatusBadge status={r.kpi.status} dummy={tgt} />
         </Link>
       ))}</div>
     </Panel>}
+    <DummyNote show={tgt}>{dz.dma ? <>Target masih dummy — achievement, gap, projected & status dihitung darinya. Actual = DMA s/d {db.dataAsOf}.</> : 'Semua angka masih data demo (DMA belum tersinkron).'}</DummyNote>
   </div>;
 }

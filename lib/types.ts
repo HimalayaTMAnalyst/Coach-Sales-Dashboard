@@ -217,6 +217,11 @@ export interface Database {
   notifications: Notification[];
   audit: AuditEntry[];
   processedClientIds: string[];
+  /** 'dma': regions/areas/outlets/SKUs come from the DMA catalog and actual sales from the DMA facts doc
+   *  (db.sales/db.history stay empty). Absent = demo data / CSV upload. */
+  master?: 'demo' | 'dma';
+  /** What is still placeholder (shown with a small *). Targets turn real once a target file is uploaded. */
+  dummy?: { salesmen: boolean; targets: boolean; focusSkus: boolean; operational: boolean };
 }
 
 // ---------- DMA secondary sales (Microsoft Fabric, same source as the Himalaya Sales Dashboard) ----------
@@ -226,8 +231,14 @@ export interface Database {
 export interface DmaDaily { date: string; region: string; branch: string; channel: string; net: number; qty: number }
 /** Net DBP per month × region × channel × category (last 13 months, for MoM / YoY). */
 export interface DmaMonthly { period: string; region: string; channel: string; category: string; net: number }
-export interface DmaSnapshot { syncedAt: string; table: string; maxDate: string | null; daily: DmaDaily[]; monthly: DmaMonthly[] }
-export interface DmaStore { snapshot: DmaSnapshot | null; lastAttempt?: string; ok?: boolean; error?: string }
+/** Size of the source dataset (for sizing decisions; shown in Admin). */
+export interface DmaProfile { rows: number; rowsCurrentMonth: number; customers: number; customersCurrentMonth: number; customersLast3m: number; products: number; productsCurrentMonth: number; branches: number; regions: string[]; periods: string[]; custProdDayRowsCurrentMonth: number; custDayRowsCurrentMonth: number; bytes: number }
+export interface DmaSnapshot { syncedAt: string; table: string; maxDate: string | null; daily: DmaDaily[]; monthly: DmaMonthly[]; profile?: DmaProfile }
+export interface DmaStore {
+  snapshot: DmaSnapshot | null; lastAttempt?: string; ok?: boolean; error?: string;
+  /** Result of the last master/facts update (Sales Dashboard source). */
+  master?: { rebuilt: boolean; areas: number; outlets: number; salesmen: number; skus: number; unmapped: { net: number; areas: string[] } };
+}
 /** Sealed secret (AES-256-GCM); only the server can open it. */
 export interface Sealed { ciphertext: string; iv: string }
 /**
@@ -237,4 +248,38 @@ export interface Sealed { ciphertext: string; iv: string }
 export interface FabricAuthStore {
   credential?: Sealed & { account: string; tenantId: string; connectedAt: string; updatedAt: string; connectedBy: string; lastError?: string };
   pending?: Sealed & { userCode: string; verificationUri: string; expiresAt: string; interval: number; startedBy: string };
+}
+
+// ---------- DMA master + facts (from the Himalaya Sales Dashboard dataset) ----------
+
+/** Master data derived from DMA, kept so a reseed (month rollover / reset) can rebuild without a new download. */
+export interface DmaCatalog {
+  asOf: string;
+  syncedAt: string;
+  areas: { key: string; regionCode: string; name: string; channel: Channel; net3m: number; customers3m: number }[];
+  /** Biggest customers per area (enough for every salesman's outlet list); the rest stay in the facts only. */
+  customers: { key: string; name: string; area: string; group: string; net3m: number }[];
+  products: { key: string; name: string; category: string; net3m: number }[];
+}
+
+/**
+ * Actual sales the KPIs read. In DMA mode built at sync time from the dashboard dataset (every customer assigned to a
+ * salesman of its area: the outlet's salesman when it is in the master list, otherwise a stable hash), so salesman
+ * totals add up to the real branch / region / national totals. In demo mode derived from db.sales / db.history.
+ */
+export interface Facts {
+  source: 'dma' | 'demo';
+  asOf: string;
+  period: string;
+  syncedAt?: string;
+  /** salesmanId → date (YYYY-MM-DD, current month) → net */
+  daily: Record<string, Record<string, number>>;
+  /** outletId → current month facts; `last` = last order date within the last 13 months */
+  outlets: Record<string, { mtd: number; last: string | null; days: number; skus: string[] }>;
+  /** salesmanId → skuId → net (current month) */
+  sku: Record<string, Record<string, number>>;
+  /** salesmanId → last month / same month last year */
+  hist: Record<string, { lm: number; ly: number }>;
+  /** DMA rows that matched no area in the master (new branch since the last reseed). */
+  unmapped: { net: number; areas: string[] };
 }

@@ -96,3 +96,21 @@ export function buildQuickLog(db: Database, viewer: User, todayStr: string): Qui
     visitChecklist: db.settings.visitChecklist,
   };
 }
+
+/**
+ * Which numbers are still placeholders (shown with *). In DMA mode actual sales, outlets and SKUs are real; salesmen
+ * (names + outlet split), targets and everything derived from targets stay dummy until real files replace them.
+ */
+export function dummyFlags(db: Database) {
+  const dma = db.master === 'dma';
+  const d = db.dummy ?? { salesmen: true, targets: true, focusSkus: true, operational: true };
+  return {
+    dma,
+    actual: !dma,
+    outlets: !dma,
+    salesmen: d.salesmen,
+    targets: d.targets || !dma,
+    focus: d.focusSkus,
+    operational: d.operational,
+  };
+}

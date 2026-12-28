@@ -242,3 +242,56 @@ test('DMA from Sales Dashboard dataset: daily (current + previous month) and 13-
   assert.ok(!snap.monthly.some((m) => m.period === '2025-11'));
   assert.equal(dec.find((m) => m.region === 'CENTRAL JAVA')!.category, 'Baby Care');
 });
+
+test('DMA master + facts: national / region / area actuals equal the DMA totals; MT channels land in Pusat', async () => {
+  const { catalogFromDashboard, factsFromDashboard } = await import('../lib/dma-dashboard-parse.ts');
+  const { factsMaster } = await import('../lib/dma-facts-master.ts');
+  const { attachFacts } = await import('../lib/facts.ts');
+  const { kpiFor, salesmenWhere, comparisons, breakdowns } = await import('../lib/analytics.ts');
+  // 3 months; 2 regions × 2 branches + an MT (MMKA) channel; 400 customers in one branch (more than the outlet cap).
+  const periods = ['2025-12', '2026-10', '2026-11', '2026-12'];
+  const dates = ['2025-12-10', '2026-10-15', '2026-11-12', '2026-12-02', '2026-12-20'];
+  const customers: string[] = [];
+  const rows: number[][] = [];
+  const regions = ['SUMATERA', 'CENTRAL JAVA'];
+  const branches = ['MEDAN', 'PALEMBANG', 'SEMARANG', 'SOLO'];
+  const channels = ['GT OTHERS', 'MMKA'];
+  const products = ['NEEM FACE WASH 100ML', 'BABY LOTION 200ML', 'LIV.52'];
+  // row: [period, region, channel, sub, category, group, customer, product, net, qty, 0, 0, date, 0, null, 0, branch]
+  const add = (p: number, r: number, ch: number, c: number, pr: number, net: number, d: number, b: number) => rows.push([p, r, ch, 0, 0, 0, c, pr, net, 1, 0, 0, d, 0, null as unknown as number, 0, b]);
+  for (let c = 0; c < 400; c++) { customers.push(`TOKO MEDAN ${c}`); add(3, 0, 0, c, c % 3, 1000 + c, 4, 0); add(2, 0, 0, c, 0, 500, 2, 0); }
+  customers.push('APOTEK PLB'); add(3, 0, 0, 400, 1, 7000, 3, 1); add(1, 0, 0, 400, 1, 3000, 1, 1);
+  customers.push('TOKO SMG'); add(3, 1, 0, 401, 2, 9000, 4, 2); add(0, 1, 0, 401, 2, 4000, 0, 2);
+  customers.push('TOKO SOLO'); add(2, 1, 0, 402, 2, 2000, 2, 3);
+  customers.push('ALFAMART DC'); add(3, 0, 1, 403, 0, 50000, 4, 0);
+  const ds = { dimensions: { periods, regions, channels, subchannels: ['X'], categories: ['Face Care'], customerGroups: ['ALFAMART'], customers, products, dates, branches }, rows };
+
+  const catalog = catalogFromDashboard(ds);
+  assert.equal(catalog.asOf, '2026-12-20');
+  assert.ok(catalog.areas.some((a) => a.regionCode === 'PUSAT' && a.channel === 'MT'));
+  const db = buildSeed('2026-12-28', catalog);
+  assert.equal(db.master, 'dma');
+  assert.equal(db.dataAsOf, '2026-12-20');
+  assert.equal(db.sales.length, 0);
+  const medan = db.areas.find((a) => a.name === 'Medan')!;
+  assert.ok(db.outlets.filter((o) => o.areaId === medan.id && o.status === 'existing' && !o.name.endsWith('*')).length <= 90);
+  attachFacts(db, factsFromDashboard(ds, factsMaster(db)));
+
+  const decTotal = rows.filter((r) => r[0] === 3).reduce((a, r) => a + r[8], 0);
+  const all = salesmenWhere(db, () => true);
+  assert.equal(kpiFor(db, all).actual, decTotal);
+  const region = (code: string) => db.regions.find((r) => r.code === code)!.id;
+  assert.equal(kpiFor(db, salesmenWhere(db, (u) => u.regionId === region('PUSAT'))).actual, 50000);
+  const medanTotal = rows.filter((r) => r[0] === 3 && r[16] === 0 && r[2] === 0).reduce((a, r) => a + r[8], 0);
+  assert.equal(kpiFor(db, salesmenWhere(db, (u) => u.areaId === medan.id)).actual, medanTotal);
+  // Solo had no December sales: area exists (3-month window), actual 0; last month 2000.
+  const solo = db.areas.find((a) => a.name === 'Solo')!;
+  assert.equal(kpiFor(db, salesmenWhere(db, (u) => u.areaId === solo.id)).actual, 0);
+  assert.equal(comparisons(db, salesmenWhere(db, (u) => u.areaId === solo.id)).lastMonth, 2000);
+  assert.equal(comparisons(db, salesmenWhere(db, (u) => u.regionId === region('CENTRAL JAVA'))).lastYear, 4000);
+  // SKU breakdown adds up to the actual; every December target is a placeholder for the data month.
+  const bd = breakdowns(db, all);
+  assert.equal(Math.round(bd.skus.reduce((a, s) => a + s.value, 0)), decTotal);
+  assert.ok(db.targets.every((t) => t.period === '2026-12'));
+  assert.equal(db.dummy?.targets, true);
+});

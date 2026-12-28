@@ -7,7 +7,8 @@ import 'server-only';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cache } from 'react';
-import type { AuditEntry, Database, DmaStore, FabricAuthStore } from './types.ts';
+import type { AuditEntry, Database, DmaCatalog, DmaStore, Facts, FabricAuthStore } from './types.ts';
+import { attachFacts, emptyFacts } from './facts.ts';
 import { SCHEMA_VERSION } from './types.ts';
 import { buildSeed } from './seed.ts';
 import { periodOf, today } from './dates.ts';
@@ -79,22 +80,38 @@ async function commit(db: Database, ver: string): Promise<boolean> {
   return redisWrite(db, ver);
 }
 
-/** Seeds on first run / month rollover and runs the daily alert job; returns the db to use. */
-function prepare(db: Database | null, now: string): { db: Database; dirty: boolean } {
+function needsSeed(db: Database | null, now: string) {
   const autoReseed = process.env.DEMO_AUTO_RESEED !== 'false';
-  let dirty = false;
   // Regenerate on first run, on an older schema (e.g. the old 7-role hierarchy) and — in demo mode — each new month.
-  if (!db || db.version !== SCHEMA_VERSION || (autoReseed && periodOf(db.seededFor) !== periodOf(now))) {
-    db = buildSeed(now);
+  return !db || db.version !== SCHEMA_VERSION || (autoReseed && periodOf(db.seededFor) !== periodOf(now));
+}
+
+/** A db object with the facts its KPIs read (DMA mode: the facts doc; demo mode: derived on use). */
+async function withFacts(db: Database): Promise<Database> {
+  if (db.master === 'dma') attachFacts(db, (await loadFacts()) ?? emptyFacts(db));
+  return db;
+}
+
+function cloneWithFacts(db: Database): Database {
+  const copy = structuredClone(db);
+  return db.master === 'dma' ? attachFacts(copy, factsCache?.facts ?? emptyFacts(copy)) : copy;
+}
+
+/** Seeds on first run / month rollover and runs the daily alert job; returns the db to use. */
+async function prepare(db: Database | null, now: string): Promise<{ db: Database; dirty: boolean }> {
+  let dirty = false;
+  if (needsSeed(db, now)) {
+    db = buildSeed(now, await loadCatalog());
     dirty = true;
   }
-  if (db.lastAlertRun !== now) {
-    db = dirty ? db : structuredClone(db);
+  await withFacts(db!);
+  if (db!.lastAlertRun !== now) {
+    db = dirty ? db! : cloneWithFacts(db!);
     runAlerts(db, now);
     db.lastAlertRun = now;
     dirty = true;
   }
-  return { db, dirty };
+  return { db: db!, dirty };
 }
 
 const MAX_RETRIES = 6;
@@ -103,7 +120,7 @@ async function loadDbUncached(): Promise<Database> {
   const now = today();
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const snap = await snapshot(attempt > 0);
-    const { db, dirty } = prepare(snap.db, now);
+    const { db, dirty } = await prepare(snap.db, now);
     if (!dirty || (await commit(db, snap.ver))) return db;
   }
   throw new Error('Database sibuk, coba lagi.');
@@ -143,8 +160,8 @@ async function mutateOnce<T>(fn: (db: Database) => T): Promise<T> {
   const now = today();
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const snap = await snapshot(attempt > 0);
-    const prepared = prepare(snap.db, now);
-    const db = prepared.dirty ? prepared.db : structuredClone(prepared.db);
+    const prepared = await prepare(snap.db, now);
+    const db = prepared.dirty ? prepared.db : cloneWithFacts(prepared.db);
     const result = fn(db);
     if (await commit(db, snap.ver)) return result;
     await sleep(20 + Math.random() * 60 * (attempt + 1));
@@ -153,7 +170,7 @@ async function mutateOnce<T>(fn: (db: Database) => T): Promise<T> {
 }
 
 export async function resetDb(): Promise<Database> {
-  const db = buildSeed(today());
+  const db = await withFacts(buildSeed(today(), await loadCatalog()));
   runAlerts(db, today());
   db.lastAlertRun = today();
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
@@ -230,4 +247,79 @@ export function audit(db: Database, entry: Omit<AuditEntry, 'id' | 'at'>) {
 
 export function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+// ---------- DMA catalog (master data source for reseeds) and facts (actual sales behind every KPI) ----------
+const CATALOG_FILE = path.join(process.cwd(), 'data', 'dma-catalog.json');
+const FACTS_FILE = path.join(process.cwd(), 'data', 'dma-facts.json');
+
+export async function loadCatalog(): Promise<DmaCatalog | null> {
+  const r = kv();
+  try {
+    const raw = r ? await r.get<string>(KEY('dma-catalog')) : fs.existsSync(CATALOG_FILE) ? fs.readFileSync(CATALOG_FILE, 'utf8') : null;
+    return raw ? (JSON.parse(raw) as DmaCatalog) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCatalog(catalog: DmaCatalog): Promise<void> {
+  const raw = JSON.stringify(catalog);
+  const r = kv();
+  if (r) await r.set(KEY('dma-catalog'), raw);
+  else {
+    fs.mkdirSync(path.dirname(CATALOG_FILE), { recursive: true });
+    fs.writeFileSync(CATALOG_FILE, raw);
+  }
+}
+
+/** Facts are read on most pages: cached per server instance, refetched only when the version key changes. */
+let factsCache: { ver: string; facts: Facts } | null = null;
+
+export async function loadFacts(): Promise<Facts | null> {
+  const r = kv();
+  try {
+    if (r) {
+      const ver = String((await r.get<string>(KEY('dma-facts:ver'))) ?? '');
+      if (!ver) return null;
+      if (factsCache?.ver === ver) return factsCache.facts;
+      const raw = await r.get<string>(KEY('dma-facts'));
+      if (!raw) return null;
+      factsCache = { ver, facts: JSON.parse(raw) as Facts };
+      return factsCache.facts;
+    }
+    if (!fs.existsSync(FACTS_FILE)) return null;
+    const ver = String(fs.statSync(FACTS_FILE).mtimeMs);
+    if (factsCache?.ver === ver) return factsCache.facts;
+    factsCache = { ver, facts: JSON.parse(fs.readFileSync(FACTS_FILE, 'utf8')) as Facts };
+    return factsCache.facts;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveFacts(facts: Facts): Promise<void> {
+  const raw = JSON.stringify(facts);
+  const r = kv();
+  const ver = `${Date.now()}`;
+  if (r) {
+    await r.set(KEY('dma-facts'), raw);
+    await r.set(KEY('dma-facts:ver'), ver);
+  } else {
+    fs.mkdirSync(path.dirname(FACTS_FILE), { recursive: true });
+    fs.writeFileSync(FACTS_FILE, raw);
+  }
+  factsCache = null;
+}
+
+/** Replaces the whole db (DMA master rebuild); the caller provides the new state. */
+export async function replaceDb(build: () => Database): Promise<Database> {
+  return withWriteLock(async () => {
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      const snap = await snapshot(true);
+      const db = build();
+      if (await commit(db, snap.ver)) return db;
+    }
+    throw new Error('Database sibuk, coba lagi.');
+  });
 }

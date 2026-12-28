@@ -1,7 +1,9 @@
 // Read-side aggregations for Modul 1 (Sales tracking) and Modul 5 (Management dashboard).
-import type { Channel, Database, Sale, User } from './types.ts';
+// Actuals come from the facts (DMA in production, db.sales in demo / upload mode) — see lib/facts.ts.
+import type { Channel, Database, User } from './types.ts';
+import { actualFor, dailyFor, factsOf } from './facts.ts';
 import { computeKpi, elapsedWorkingDays, workingDays, type Kpi } from './kpi.ts';
-import { addDays, periodOf, shiftPeriod, weekStart } from './dates.ts';
+import { addDays, periodOf, weekStart } from './dates.ts';
 import { scopeSalesmen } from './permissions.ts';
 
 export function currentPeriod(db: Database) {
@@ -12,21 +14,21 @@ export function salesmenWhere(db: Database, pred: (u: User) => boolean, channel?
   return new Set(db.users.filter((u) => u.role === 'salesman' && pred(u) && (!channel || u.channel === channel)).map((u) => u.id));
 }
 
-function outletOwner(db: Database) {
-  const map = new Map<string, string>();
-  db.outlets.forEach((o) => map.set(o.id, o.salesmanId));
-  return map;
+/** Current-month facts of one outlet (zeros when it has not ordered this month). */
+export function outletFacts(db: Database, outletId: string) {
+  return factsOf(db).outlets[outletId] ?? { mtd: 0, last: null, days: 0, skus: [] };
 }
 
-export function salesFor(db: Database, salesmen: Set<string>, period = currentPeriod(db)): Sale[] {
-  const owner = outletOwner(db);
-  return db.sales.filter((s) => s.date.startsWith(period) && s.date <= db.dataAsOf && salesmen.has(owner.get(s.outletId) ?? ''));
+/** Outlets that ordered this month (net > 0 on at least one day). */
+export function orderedOutlets(db: Database): Set<string> {
+  const out = factsOf(db).outlets;
+  return new Set(Object.keys(out).filter((id) => out[id].days > 0));
 }
 
 export function kpiFor(db: Database, salesmen: Set<string>): Kpi {
   const period = currentPeriod(db);
   const T = db.targets.filter((t) => t.period === period && salesmen.has(t.salesmanId)).reduce((a, t) => a + t.value, 0);
-  const A = salesFor(db, salesmen).reduce((a, s) => a + s.value, 0);
+  const A = actualFor(factsOf(db), salesmen, db.dataAsOf);
   const d = elapsedWorkingDays(period, db.dataAsOf, db.calendar);
   const D = workingDays(period, db.calendar).length;
   return computeKpi(T, A, d, D, db.settings);
@@ -37,8 +39,7 @@ export function trendFor(db: Database, salesmen: Set<string>) {
   const period = currentPeriod(db);
   const days = workingDays(period, db.calendar);
   const T = db.targets.filter((t) => t.period === period && salesmen.has(t.salesmanId)).reduce((a, t) => a + t.value, 0);
-  const byDay = new Map<string, number>();
-  salesFor(db, salesmen).forEach((s) => byDay.set(s.date, (byDay.get(s.date) ?? 0) + s.value));
+  const byDay = dailyFor(factsOf(db), salesmen, db.dataAsOf);
   let cum = 0;
   return days.map((day, i) => {
     // sales booked on non-working days roll into the next working day
@@ -76,9 +77,13 @@ export function drillRows(db: Database, viewer: User, level: Level, id: string |
     const d = elapsedWorkingDays(period, db.dataAsOf, db.calendar);
     const D = workingDays(period, db.calendar).length;
     const set = inScope((u) => u.areaId === id);
-    for (const dist of db.distributors.filter((x) => x.areaId === id)) {
-      const outletIds = new Set(db.outlets.filter((o) => o.distributorId === dist.id && set.has(o.salesmanId)).map((o) => o.id));
-      const A = db.sales.filter((s) => s.date.startsWith(period) && s.date <= db.dataAsOf && outletIds.has(s.outletId)).reduce((a, s) => a + s.value, 0);
+    const facts = factsOf(db);
+    const dists = db.distributors.filter((x) => x.areaId === id);
+    for (const dist of dists) {
+      // One distributor per area (DMA branch): the whole area. Several: split by the outlets each one serves.
+      const A = dists.length === 1
+        ? actualFor(facts, set, db.dataAsOf)
+        : db.outlets.filter((o) => o.distributorId === dist.id && set.has(o.salesmanId)).reduce((a, o) => a + (facts.outlets[o.id]?.mtd ?? 0), 0);
       // distributor target = share of salesman targets weighted by outlets served
       const T = db.targets.filter((t) => t.period === period && set.has(t.salesmanId)).reduce((acc, t) => {
         const mine = db.outlets.filter((o) => o.salesmanId === t.salesmanId && o.status === 'existing');
@@ -108,41 +113,45 @@ export function nodeSalesmen(db: Database, viewer: User, level: Level, id: strin
   return new Set([...salesmenWhere(db, pred, channel)].filter((s) => scope.has(s)));
 }
 
-/** ST-05 — breakdown per brand and per outlet group. */
+/** ST-05 — breakdown per brand (category in DMA mode), per SKU and TOP vs other outlets. */
 export function breakdowns(db: Database, salesmen: Set<string>) {
-  const sales = salesFor(db, salesmen);
+  const facts = factsOf(db);
   const skuById = new Map(db.skus.map((s) => [s.id, s]));
-  const outletById = new Map(db.outlets.map((o) => [o.id, o]));
   const brand = new Map<string, number>();
   const sku = new Map<string, number>();
-  let top = 0;
-  let other = 0;
-  sales.forEach((s) => {
-    const k = skuById.get(s.skuId);
-    if (k) {
-      brand.set(k.brand, (brand.get(k.brand) ?? 0) + s.value);
-      sku.set(k.id, (sku.get(k.id) ?? 0) + s.value);
+  for (const s of salesmen) {
+    const m = facts.sku[s];
+    if (!m) continue;
+    for (const id in m) {
+      const k = skuById.get(id);
+      const name = k?.brand ?? 'Produk lainnya';
+      brand.set(name, (brand.get(name) ?? 0) + m[id]);
+      sku.set(id, (sku.get(id) ?? 0) + m[id]);
     }
-    if (outletById.get(s.outletId)?.isTop) top += s.value;
-    else other += s.value;
-  });
+  }
+  const total = actualFor(facts, salesmen, db.dataAsOf);
   const topOutlets = db.outlets.filter((o) => o.isTop && salesmen.has(o.salesmanId));
-  const ordered = new Set(sales.map((s) => s.outletId));
+  const top = topOutlets.reduce((a, o) => a + (facts.outlets[o.id]?.mtd ?? 0), 0);
   return {
     brands: [...brand.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
-    skus: [...sku.entries()].map(([id, value]) => ({ id, name: skuById.get(id)!.name, isFocus: skuById.get(id)!.isFocus, value })).sort((a, b) => b.value - a.value),
+    skus: [...sku.entries()].map(([id, value]) => ({ id, name: skuById.get(id)?.name ?? 'Produk lainnya', isFocus: !!skuById.get(id)?.isFocus, value })).sort((a, b) => b.value - a.value),
     top,
-    other,
+    other: total - top,
     topOutletCount: topOutlets.length,
-    topOutletOrdered: topOutlets.filter((o) => ordered.has(o.id)).length,
+    topOutletOrdered: topOutlets.filter((o) => (facts.outlets[o.id]?.days ?? 0) > 0).length,
   };
 }
 
 /** ST-06 — projected vs last month and vs same month last year. */
 export function comparisons(db: Database, salesmen: Set<string>) {
-  const period = currentPeriod(db);
-  const sum = (p: string) => db.history.filter((h) => h.period === p && salesmen.has(h.salesmanId)).reduce((a, h) => a + h.value, 0);
-  return { lastMonth: sum(shiftPeriod(period, -1)), lastYear: sum(shiftPeriod(period, -12)) };
+  const hist = factsOf(db).hist;
+  let lastMonth = 0;
+  let lastYear = 0;
+  for (const s of salesmen) {
+    lastMonth += hist[s]?.lm ?? 0;
+    lastYear += hist[s]?.ly ?? 0;
+  }
+  return { lastMonth, lastYear };
 }
 
 /** GA-08 — planned vs done activities per salesman per week. */

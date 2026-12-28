@@ -2,7 +2,7 @@
 // Idempotent: every notification has a dedupe key, so the daily job can run any number of times.
 import type { AlertType, Database, Notification } from './types.ts';
 import { diffDays, fmtShort, parseYmd, periodOf } from './dates.ts';
-import { kpiFor, salesFor, salesmenWhere } from './analytics.ts';
+import { kpiFor, outletFacts, salesmenWhere } from './analytics.ts';
 import { elapsedWorkingDays, fmtIdr, fmtPct } from './kpi.ts';
 
 export function runAlerts(db: Database, todayStr: string): number {
@@ -26,14 +26,13 @@ export function runAlerts(db: Database, todayStr: string): number {
   if (dayOfMonth >= db.settings.topOutletAlertDay) {
     const focus = db.skus.filter((s) => s.isFocus);
     for (const sls of db.users.filter((u) => u.role === 'salesman')) {
-      const sales = salesFor(db, new Set([sls.id]));
       const tops = db.outlets.filter((o) => o.salesmanId === sls.id && o.isTop);
-      const silent = tops.filter((o) => !sales.some((s) => s.outletId === o.id));
+      const silent = tops.filter((o) => outletFacts(db, o.id).days === 0);
       if (silent.length) {
         const n = { title: `${silent.length} TOP outlet belum order`, body: `${silent.map((o) => o.name).join(', ')} belum order sampai ${fmtShort(db.dataAsOf)}.`, href: `/sales?level=salesman&id=${sls.id}` };
         push('RA-01', sls.managerId, `RA-01:${period}:${sls.id}`, { ...n, title: `${sls.name}: ${silent.length} TOP outlet belum order` });
       }
-      const missing = tops.flatMap((o) => focus.filter((f) => !sales.some((s) => s.outletId === o.id && s.skuId === f.id)).map((f) => `${f.name.split(' ').slice(0, 3).join(' ')} @ ${o.name}`));
+      const missing = tops.flatMap((o) => focus.filter((f) => !outletFacts(db, o.id).skus.includes(f.id)).map((f) => `${f.name.split(' ').slice(0, 3).join(' ')} @ ${o.name}`));
       if (missing.length) {
         const n = { title: `Focus SKU belum diambil (${missing.length})`, body: missing.slice(0, 4).join('; ') + (missing.length > 4 ? ` +${missing.length - 4} lagi` : ''), href: `/sales?level=salesman&id=${sls.id}` };
         push('RA-02', sls.managerId, `RA-02:${period}:${sls.id}`, { ...n, title: `${sls.name}: focus SKU belum diambil (${missing.length})` });

@@ -10,7 +10,12 @@ import type { DmaDaily, DmaMonthly, DmaSnapshot, DmaStore } from './types.ts';
 import { loadDma, loadFabricAuth, saveDma } from './store.ts';
 import { delegatedAccessToken, fabricAuthStatus } from './fabric-auth.ts';
 import { gunzipSync } from 'node:zlib';
-import { snapshotFromDashboard, type DashboardDataset } from './dma-dashboard-parse.ts';
+import { catalogFromDashboard, factsFromDashboard, snapshotFromDashboard, type DashboardDataset } from './dma-dashboard-parse.ts';
+import type { DmaCatalog } from './types.ts';
+import { loadDb, mutateDb, saveCatalog, saveFacts, audit } from './store.ts';
+import { buildSeed } from './seed.ts';
+import { today } from './dates.ts';
+import { ensureTargets, factsMaster } from './dma-facts-master.ts';
 
 const SQL_SCOPE = 'https://database.windows.net/.default';
 const CPD = "UPPER(LTRIM(RTRIM(performance_flag))) = 'CPD OTC'";
@@ -53,8 +58,8 @@ export async function dmaAuth() {
   return { missing, mode, servicePrincipal, dashboard, dashboardHost: new URL(s.dashboardUrl).host, auth, ready: missing.length === 0 && mode !== null };
 }
 
-/** Logs in to the Sales Dashboard, downloads its published DMA dataset (gzip JSON), logs out, aggregates. */
-async function fetchFromDashboard(): Promise<DmaSnapshot> {
+/** Logs in to the Sales Dashboard, downloads its published DMA dataset (gzip JSON) and logs out. */
+async function downloadDashboardDataset(): Promise<{ dataset: DashboardDataset; bytes: number; source: string }> {
   const s = dmaSettings();
   const base = s.dashboardUrl;
   const origin = new URL(base).origin;
@@ -82,7 +87,7 @@ async function fetchFromDashboard(): Promise<DmaSnapshot> {
     }
     const bytes = Buffer.from(await res.arrayBuffer());
     const text = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes).toString('utf8') : bytes.toString('utf8');
-    return snapshotFromDashboard(JSON.parse(text) as DashboardDataset, `Sales Dashboard · ${new URL(base).host}`);
+    return { dataset: JSON.parse(text) as DashboardDataset, bytes: text.length, source: `Sales Dashboard · ${new URL(base).host}` };
   } finally {
     await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { Cookie: cookie, Origin: origin }, redirect: 'manual' }).catch(() => null);
   }
@@ -163,8 +168,7 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0)) || 0;
 const txt = (v: unknown, fallback = '') => String(v ?? '').trim() || fallback;
 
-export async function fetchDmaSnapshot(mode: DmaMode): Promise<DmaSnapshot> {
-  if (mode === 'dashboard') return fetchFromDashboard();
+export async function fetchDmaSnapshot(mode: Exclude<DmaMode, 'dashboard'>): Promise<DmaSnapshot> {
   const s = dmaSettings();
   const table = tableName(s.table);
   const token = await accessToken(mode);
@@ -212,7 +216,16 @@ export async function syncDma(): Promise<DmaStore> {
     return next;
   }
   try {
-    const snapshot = await fetchDmaSnapshot(auth.mode);
+    if (auth.mode === 'dashboard') {
+      const { dataset, bytes, source } = await downloadDashboardDataset();
+      const snapshot = snapshotFromDashboard(dataset, source);
+      if (snapshot.profile) snapshot.profile.bytes = bytes;
+      const master = await applyDmaMaster(dataset, catalogFromDashboard(dataset));
+      const next: DmaStore = { snapshot, lastAttempt, ok: true, master };
+      await saveDma(next);
+      return next;
+    }
+    const snapshot = await fetchDmaSnapshot(auth.mode!);
     const next: DmaStore = { snapshot, lastAttempt, ok: true };
     await saveDma(next);
     return next;
@@ -221,4 +234,35 @@ export async function syncDma(): Promise<DmaStore> {
     await saveDma(next);
     return next;
   }
+}
+
+/**
+ * DMA becomes the master: on the first sync the demo db is rebuilt from the catalog (real areas, outlets, SKUs);
+ * afterwards only the facts and the data date move. The facts are saved before the db changes, so no page ever
+ * reads a DMA master without its facts.
+ */
+async function applyDmaMaster(dataset: DashboardDataset, catalog: DmaCatalog) {
+  await saveCatalog(catalog);
+  const current = await loadDb();
+  const rebuild = current.master !== 'dma';
+  const masterDb = rebuild ? buildSeed(today(), catalog) : current;
+  const facts = factsFromDashboard(dataset, factsMaster(masterDb));
+  await saveFacts(facts);
+  await mutateDb((db) => {
+    if (db.master !== 'dma') {
+      for (const key of Object.keys(db)) delete (db as unknown as Record<string, unknown>)[key];
+      Object.assign(db, structuredClone(masterDb));
+      audit(db, { userId: 'system', entity: 'dma', entityId: 'master', action: 'dma.master', detail: `Master dari DMA s/d ${catalog.asOf}` });
+    }
+    if (catalog.asOf) db.dataAsOf = catalog.asOf;
+    ensureTargets(db, catalog);
+  });
+  return {
+    rebuilt: rebuild,
+    areas: masterDb.areas.length,
+    outlets: masterDb.outlets.filter((o) => o.id.startsWith('O-')).length,
+    salesmen: masterDb.users.filter((u) => u.role === 'salesman').length,
+    skus: masterDb.skus.length,
+    unmapped: facts.unmapped,
+  };
 }

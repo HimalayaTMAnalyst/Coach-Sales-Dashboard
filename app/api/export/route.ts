@@ -24,9 +24,12 @@ export async function GET(request: Request) {
   const by = url.searchParams.get('by') === 'distributor' ? 'distributor' : 'salesman';
   const { rows } = drillRows(db, user, level, id, channel, by);
   const total = kpiFor(db, nodeSalesmen(db, user, level, id, channel));
-  const header = ['Nama', 'Target', 'Actual MTD', 'Achievement %', 'Gap', 'Run rate/hari', 'Required run rate', 'Projected %', 'Status'];
+  // * = placeholder data (same marking as the app); a footnote line explains it.
+  const t = db.dummy?.targets !== false || db.master !== 'dma' ? '*' : '';
+  const a = db.master !== 'dma' ? '*' : '';
+  const header = ['Nama', `Target${t}`, `Actual MTD${db.master === 'dma' ? ' (DMA)' : ''}${a}`, `Achievement %${t}`, `Gap${t}`, `Run rate/hari${a}`, `Required run rate${t}`, `Projected %${t}`, `Status${t}`];
   const line = (name: string, k: typeof total) => [name, Math.round(k.target), Math.round(k.actual), k.achievementPct.toFixed(1), Math.round(k.gap), Math.round(k.runRate), Math.round(k.requiredRunRate), k.projectedPct.toFixed(1), STATUS_LABEL[k.status]];
-  const csv = toCsv([[`Data s/d ${db.dataAsOf}`, `Channel ${channel ?? 'Semua'}`], header, ...rows.map((r) => line(r.name, r.kpi)), line('TOTAL', total)]);
+  const csv = toCsv([[`Data s/d ${db.dataAsOf}`, `Channel ${channel ?? 'Semua'}`], header, ...rows.map((r) => line(r.name, r.kpi)), line('TOTAL', total), [t || a ? '* data dummy / contoh (target & turunannya; nama salesman)' : '']]);
   return new Response(csv, {
     headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="sales-tracking-${db.dataAsOf}.csv"` },
   });

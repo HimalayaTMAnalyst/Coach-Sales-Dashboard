@@ -3,10 +3,20 @@ import { AlertTriangle, CheckCircle2, CircleDashed, Clock3, XCircle, Inbox } fro
 import type { AreaStatus } from '@/lib/kpi.ts';
 import { STATUS_LABEL } from '@/lib/kpi.ts';
 
+/** Small * after a value that is still placeholder data (target, salesman split, …); the title says why. */
+export function Dummy({ on = true, why = 'Data dummy / contoh — belum dari sumber resmi' }: { on?: boolean; why?: string }) {
+  return on ? <sup className="dummy-mark" title={why} aria-label="(data dummy)">*</sup> : null;
+}
+
+/** Footnote for a page that shows starred values. */
+export function DummyNote({ show, children }: { show: boolean; children?: React.ReactNode }) {
+  return show ? <p className="dummy-note"><sup className="dummy-mark">*</sup> {children ?? 'Data dummy / contoh (target, pembagian salesman, dll.). Angka sales aktual dari DMA.'}</p> : null;
+}
+
 /** Status is never colour-only: icon + label + colour (dataviz rule). */
-export function StatusBadge({ status }: { status: AreaStatus }) {
+export function StatusBadge({ status, dummy }: { status: AreaStatus; dummy?: boolean }) {
   const Icon = status === 'on_track' ? CheckCircle2 : status === 'at_risk' ? AlertTriangle : status === 'off_track' ? XCircle : CircleDashed;
-  return <span className={`status ${status}`}><Icon aria-hidden />{STATUS_LABEL[status]}</span>;
+  return <span className={`status ${status}`}><Icon aria-hidden />{STATUS_LABEL[status]}{dummy && <Dummy why="Status dihitung dari target dummy" />}</span>;
 }
 
 export type WorkBadge = 'not_started' | 'in_progress' | 'done' | 'overdue' | 'waiting' | 'aligned' | 'clarify' | 'closed' | 'info';
@@ -26,9 +36,9 @@ export function Badge({ kind, label }: { kind: WorkBadge; label?: string }) {
   return <span className={`status ${kind}`}><Icon aria-hidden />{label ?? WORK_LABEL[kind]}</span>;
 }
 
-export function KpiCard({ label, value, note, icon, tone, lead, href }: { label: string; value: string; note?: string; icon?: React.ReactNode; tone?: 'amber' | 'red'; lead?: boolean; href?: string }) {
+export function KpiCard({ label, value, note, icon, tone, lead, href, dummy }: { label: string; value: string; note?: string; icon?: React.ReactNode; tone?: 'amber' | 'red'; lead?: boolean; href?: string; dummy?: boolean }) {
   const body = <>
-    <div className="kpi-head"><span>{label}</span>{icon && <span className="mini-icon">{icon}</span>}</div>
+    <div className="kpi-head"><span>{label}<Dummy on={!!dummy} /></span>{icon && <span className="mini-icon">{icon}</span>}</div>
     <strong>{value}</strong>
     {note && <small>{note}</small>}
   </>;
@@ -51,7 +61,7 @@ export function Empty({ children, icon }: { children: React.ReactNode; icon?: Re
   return <div className="empty">{icon ?? <Inbox size={26} />}{children}</div>;
 }
 
-export function Panel({ title, sub, action, children, className, id }: { title?: string; sub?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string }) {
+export function Panel({ title, sub, action, children, className, id }: { title?: React.ReactNode; sub?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; id?: string }) {
   return <section id={id} className={`panel ${className ?? ''}`}>
     {(title || action) && <div className="panel-head"><div>{title && <h3>{title}</h3>}{sub && <p>{sub}</p>}</div>{action}</div>}
     {children}

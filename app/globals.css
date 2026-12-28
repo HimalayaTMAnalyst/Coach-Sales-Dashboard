@@ -511,6 +511,11 @@ input[type='range'] { width: 100%; accent-color: var(--green); }
 .device-code-value { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .device-code-value code { font-size: 26px; font-weight: 700; letter-spacing: .12em; padding: 6px 12px; border-radius: 10px; background: #fff; border: 1px dashed var(--line); }
 
+/* Placeholder (dummy) marker */
+.dummy-mark { font-size: .72em; font-weight: 700; color: var(--muted); margin-left: 1px; vertical-align: super; line-height: 0; cursor: help; }
+.status .dummy-mark { color: inherit; opacity: .75; }
+.dummy-note { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+
 @media (max-width: 1180px) {
   .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .drill-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) repeat(2, minmax(70px, auto)) auto; }

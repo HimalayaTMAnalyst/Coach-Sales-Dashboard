@@ -4,11 +4,11 @@ import { BarChart3, ChevronLeft, MapPin, Star } from 'lucide-react';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
 import { assignableUsers, can, scopeSalesmen } from '@/lib/permissions.ts';
-import { currentPeriod } from '@/lib/analytics.ts';
+import { outletFacts } from '@/lib/analytics.ts';
 import { addDays, fmtShort, today } from '@/lib/dates.ts';
 import { fmtIdr } from '@/lib/kpi.ts';
-import { buildQuickLog, outletOptions, regionOptions, toTodo, userName } from '@/lib/view.ts';
-import { KpiCard, Panel } from '@/components/ui';
+import { dummyFlags, buildQuickLog, outletOptions, regionOptions, toTodo, userName } from '@/lib/view.ts';
+import { Dummy, KpiCard, Panel } from '@/components/ui';
 import { TodoList } from '@/components/todo-list';
 import { LogOutletButton } from '@/components/quick-log';
 import { AddTodoButton, AssignOutletButton } from '@/components/forms';
@@ -30,11 +30,11 @@ export default async function OutletPage({ params }: { params: Promise<{ id: str
   const brm = db.users.find((u) => u.id === salesman.managerId);
   const manager = can.createActivity(user);
 
-  const period = currentPeriod(db);
-  const sales = db.sales.filter((s) => s.outletId === o.id && s.date.startsWith(period) && s.date <= db.dataAsOf);
-  const mtd = sales.reduce((a, s) => a + s.value, 0);
-  const lastOrder = sales.map((s) => s.date).sort().at(-1);
-  const missingFocus = db.skus.filter((k) => k.isFocus && !sales.some((s) => s.skuId === k.id));
+  const facts = outletFacts(db, o.id);
+  const mtd = facts.mtd;
+  const lastOrder = facts.last ?? undefined;
+  const orderedThisMonth = facts.days > 0;
+  const missingFocus = db.skus.filter((k) => k.isFocus && !facts.skus.includes(k.id));
   const acts = db.activities.filter((a) => a.outletId === o.id).sort((a, b) => b.dueDate.localeCompare(a.dueDate));
   const open = acts.filter((a) => a.status === 'planned');
   const done = acts.filter((a) => a.status === 'done');
@@ -49,7 +49,7 @@ export default async function OutletPage({ params }: { params: Promise<{ id: str
       <div>
         <p className="section-kicker"><Link href={regionLink}>{region?.name}</Link> · {area?.name} · {o.channel}</p>
         <h2>{o.isTop && <Star size={18} fill="#e69c27" color="#e69c27" style={{ marginRight: 6, verticalAlign: 0 }} />}{o.name}</h2>
-        <p className="lede">{o.code} · {o.status === 'prospek' ? `Prospek (${o.stage})` : o.type} · Salesman <b>{salesman.name}</b> · BRM {brm?.name ?? '—'} · {dist?.name}</p>
+        <p className="lede">{o.code} · {o.status === 'prospek' ? `Prospek (${o.stage})` : o.type} · Salesman <b>{salesman.name}</b><Dummy on={dummyFlags(db).salesmen} why="Salesman & pembagian outletnya masih dummy" /> · BRM {brm?.name ?? '—'} · {dist?.name}</p>
       </div>
       {manager && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <LogOutletButton data={quick} outletId={o.id} />
@@ -68,8 +68,8 @@ export default async function OutletPage({ params }: { params: Promise<{ id: str
     </div>
 
     <div className="kpi-grid">
-      <KpiCard lead label="Sales MTD" value={fmtIdr(mtd)} note={`s/d ${fmtShort(db.dataAsOf)}`} />
-      <KpiCard label="Order terakhir" value={lastOrder ? fmtShort(lastOrder) : '—'} tone={!lastOrder && o.isTop ? 'red' : undefined} note={!lastOrder ? 'Belum order bulan ini' : undefined} />
+      <KpiCard lead dummy={!dummyFlags(db).dma} label={dummyFlags(db).dma ? 'Sales MTD (DMA)' : 'Sales MTD'} value={fmtIdr(mtd)} note={`s/d ${fmtShort(db.dataAsOf)}`} />
+      <KpiCard label="Order terakhir" value={lastOrder ? fmtShort(lastOrder) : '—'} tone={!orderedThisMonth && o.isTop ? 'red' : undefined} note={!orderedThisMonth ? 'Belum order bulan ini' : `${facts.days} hari order bulan ini`} />
       <KpiCard label="Aktivitas selesai" value={String(done.length)} note={done[0] ? `terakhir ${fmtShort(done[0].dueDate)}` : 'belum ada'} />
       <KpiCard label="To-do terbuka" value={String(open.length)} tone={open.some((a) => a.dueDate < t) ? 'amber' : undefined} note={open.some((a) => a.dueDate < t) ? 'ada yang terlewat' : undefined} />
     </div>

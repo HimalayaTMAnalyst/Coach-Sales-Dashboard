@@ -19,13 +19,28 @@ export default async function AdminPage() {
   const days = daysInPeriod(period).map((d) => ({ date: d, working: isWorkingDay(d, db.calendar), holiday: db.calendar.holidays.includes(d) }));
   return <div className="page">
     <div className="hero-row"><div><p className="section-kicker">Admin · Trade Marketing</p><h2>Master data, target & threshold</h2>
-      <p className="lede">MVP: data sales di-upload harian via CSV (export Excel/DMS). Upload ulang tanggal yang sama akan menggantikan datanya.</p></div></div>
+      <p className="lede">{db.master === 'dma'
+        ? <>Sumber data aktif: <b>DMA (Himalaya Sales Dashboard)</b> — region, area (branch), outlet (customer) dan SKU asli; actual sales tersinkron otomatis. Yang masih dummy<sup className="dummy-mark">*</sup>: nama salesman & pembagian outlet{db.dummy?.targets !== false ? ', target' : ''}{db.dummy?.focusSkus !== false ? ', focus SKU' : ''}{db.dummy?.operational !== false ? ', aktivitas & coaching contoh' : ''}.</>
+        : <>Mode demo: data sales di-upload harian via CSV (export Excel/DMS) atau sinkron DMA di bawah.</>}</p></div></div>
 
     <div className="grid-2 even" style={{ marginTop: 0 }}>
-      <Panel title="Upload data sales harian" sub={`Data saat ini s/d ${db.dataAsOf} · ${db.sales.length.toLocaleString('id-ID')} baris`}>
-        <UploadBox kind="sales" columns="date, outlet_code, sku_code, qty, value" />
-      </Panel>
-      <Panel title="Upload target" sub={`Target ${fmtPeriod(period)}: ${db.targets.filter((t) => t.period === period).length} salesman`}>
+      {db.master === 'dma'
+        ? <Panel title="Data sales" sub={`DMA s/d ${db.dataAsOf}`}>
+          <div className="list">
+            {[
+              ['Area (branch / channel MT)', db.areas.length],
+              ['Outlet (customer DMA terbesar per area)', db.outlets.filter((o) => o.id.startsWith('O-')).length],
+              ['SKU (terlaris 3 bulan)', db.skus.length],
+              ['Salesman (dummy*)', db.users.filter((u) => u.role === 'salesman').length],
+            ].map(([l, v]) => <div key={String(l)} className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>{l}</span><b>{Number(v).toLocaleString('id-ID')}</b></div>)}
+          </div>
+          {(dma.master?.unmapped.net ?? 0) !== 0 && <div className="error-box">Rp {Math.round(dma.master!.unmapped.net).toLocaleString('id-ID')} dari area baru belum masuk master ({dma.master!.unmapped.areas.slice(0, 4).join(', ')}). Tekan “Reset & bangun ulang data” untuk memasukkannya.</div>}
+          <p className="panel-note">Customer di luar daftar outlet tetap dihitung di total area/region/nasional. Upload sales CSV dinonaktifkan selama sumbernya DMA.</p>
+        </Panel>
+        : <Panel title="Upload data sales harian" sub={`Data saat ini s/d ${db.dataAsOf} · ${db.sales.length.toLocaleString('id-ID')} baris`}>
+          <UploadBox kind="sales" columns="date, outlet_code, sku_code, qty, value" />
+        </Panel>}
+      <Panel title={<>Upload target{db.dummy?.targets !== false && <sup className="dummy-mark" title="Target saat ini masih dummy">*</sup>}</>} sub={`Target ${fmtPeriod(period)}: ${db.targets.filter((t) => t.period === period).length} salesman${db.dummy?.targets !== false ? ' · masih dummy — upload target asli untuk menghapus tanda *' : ' · dari upload'}`}>
         <UploadBox kind="targets" columns="period (YYYY-MM), salesman_username, value" />
       </Panel>
     </div>

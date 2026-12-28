@@ -2,9 +2,10 @@
 // Replace with the Admin CSV upload (or DMS integration) for real data.
 
 import type {
-  Activity, ActivityType, ActionPlan, Area, CoachingAction, CoachingSession, Database, Distributor,
+  Activity, ActivityType, ActionPlan, Area, CoachingAction, CoachingSession, Database, Distributor, DmaCatalog,
   HistoricalSale, Outlet, Region, Sale, Sku, Target, User, Channel, PipelineStage,
 } from './types.ts';
+import { hash } from './dma-placement.ts';
 import { SCHEMA_VERSION } from './types.ts';
 import { addDays, periodOf, shiftPeriod, weekStart } from './dates.ts';
 import { isWorkingDay, workingDays } from './kpi.ts';
@@ -53,30 +54,44 @@ const SKUS: Omit<Sku, 'id'>[] = [
 ];
 const SKU_PRICE = [32000, 30000, 33000, 18000, 45000, 38000, 36000, 25000, 95000, 110000];
 
-export function buildSeed(todayStr: string): Database {
-  const rand = rng(20261228);
-  const pick = <T,>(list: readonly T[]) => list[Math.floor(rand() * list.length)];
-  let nameIdx = 0;
-  const personName = () => `${FIRST[nameIdx % FIRST.length]} ${LAST[(nameIdx++ * 5) % LAST.length]}`;
-  const now = `${todayStr}T08:00:00.000Z`;
-  const period = periodOf(todayStr);
-  const dataAsOf = addDays(todayStr, -1);
+interface Master {
+  dataAsOf: string;
+  regions: Region[];
+  areas: Area[];
+  users: User[];
+  distributors: Distributor[];
+  outlets: Outlet[];
+  skus: Sku[];
+  targets: Target[];
+  history: HistoricalSale[];
+  sales: Sale[];
+  salesmanFactor: Map<string, number>;
+}
 
-  // Working calendar: Mon–Sat, Sundays off, national holidays.
-  const holidays = [`${period.slice(0, 4)}-12-24`, `${period.slice(0, 4)}-12-25`, `${period.slice(0, 4)}-01-01`, `${period.slice(0, 4)}-08-17`];
-  const calendar = { holidays, workSaturday: true };
+type Rand = () => number;
+const PROSPECT_STAGES: PipelineStage[] = ['prospek', 'dikunjungi', 'negosiasi', 'registered'];
 
-  const regions: Region[] = REGION_DEFS.map(({ id, code, name }) => ({ id, code, name }));
-  const areaDefs: (Area & { factor: number; keyAccount: boolean })[] = REGION_DEFS.flatMap((r) =>
-    r.areas.map(([code, name, factor]) => ({ id: `A-${code}`, name, regionId: r.id, factor, keyAccount: r.id === 'R-PST' })));
-  const areas: Area[] = areaDefs.map(({ factor: _f, keyAccount: _k, ...a }) => a);
-
+function baseUsers(personName: () => string) {
   const users: User[] = [];
   const add = (u: Omit<User, 'prefs'>) => {
     users.push({ ...u, prefs: { quietStart: '20:00', quietEnd: '07:00' } });
     return u.id;
   };
   const tm = add({ id: 'U-TM', username: 'tm', name: 'Trade Marketing', role: 'tm', managerId: null, regionId: null, areaId: null, channel: null });
+  const brms = new Map<string, string>();
+  for (const def of REGION_DEFS) brms.set(def.id, add({ id: `U-BRM-${def.id.slice(2)}`, username: def.brm, name: personName(), role: 'brm', managerId: tm, regionId: def.id, areaId: null, channel: null }));
+  return { users, add, brms };
+}
+
+function demoMaster(todayStr: string, rand: Rand, pick: <T>(list: readonly T[]) => T, personName: () => string, calendar: { holidays: string[]; workSaturday: boolean }): Master {
+  const period = periodOf(todayStr);
+  const dataAsOf = addDays(todayStr, -1);
+  const regions: Region[] = REGION_DEFS.map(({ id, code, name }) => ({ id, code, name }));
+  const areaDefs: (Area & { factor: number; keyAccount: boolean })[] = REGION_DEFS.flatMap((r) =>
+    r.areas.map(([code, name, factor]) => ({ id: `A-${code}`, name, regionId: r.id, factor, keyAccount: r.id === 'R-PST' })));
+  const areas: Area[] = areaDefs.map(({ factor: _f, keyAccount: _k, ...a }) => a);
+
+  const { users, add, brms } = baseUsers(personName);
 
   const distributors: Distributor[] = [];
   const outlets: Outlet[] = [];
@@ -85,7 +100,7 @@ export function buildSeed(todayStr: string): Database {
   const salesmanFactor = new Map<string, number>();
 
   for (const def of REGION_DEFS) {
-    const brm = add({ id: `U-BRM-${def.id.slice(2)}`, username: def.brm, name: personName(), role: 'brm', managerId: tm, regionId: def.id, areaId: null, channel: null });
+    const brm = brms.get(def.id)!;
     for (const area of areaDefs.filter((a) => a.regionId === def.id)) {
       const code = area.id.slice(2);
       const dist: Distributor = area.keyAccount
@@ -170,6 +185,94 @@ export function buildSeed(todayStr: string): Database {
     }
   }
 
+  return { dataAsOf, regions, areas, users, distributors, outlets, skus, targets, history, sales, salesmanFactor };
+}
+
+/** Real DMA structure: areas = branches (MT channels for Pusat), outlets = biggest customers, SKUs = best sellers. */
+function dmaMaster(_todayStr: string, catalog: DmaCatalog, rand: Rand, pick: <T>(list: readonly T[]) => T, personName: () => string): Master {
+  const period = periodOf(catalog.asOf); // KPIs run on the month of the latest DMA data
+  const regions: Region[] = REGION_DEFS.map(({ id, code, name }) => ({ id, code, name }));
+  const regionByCode = new Map<string, string>(REGION_DEFS.map((r) => [r.code, r.id]));
+  const { users, add, brms } = baseUsers(personName);
+  const areas: Area[] = [];
+  const distributors: Distributor[] = [];
+  const outlets: Outlet[] = [];
+  const targets: Target[] = [];
+  const salesmanFactor = new Map<string, number>();
+  let slsN = 0;
+
+  for (const a of catalog.areas) {
+    const regionId = regionByCode.get(a.regionCode);
+    if (!regionId || a.net3m <= 0) continue; // unknown DMA region: reported as unmapped by the sync
+    const id = `A-${hash(a.key)}`;
+    areas.push({ id, name: a.name, regionId });
+    const code = id.slice(2, 6).toUpperCase();
+    const dist: Distributor = { id: `D-${id.slice(2)}`, code: `DMA-${code}`, name: a.channel === 'MT' ? `Key Account · ${a.name}` : `DMA ${a.name}`, areaId: id };
+    distributors.push(dist);
+
+    // Placeholder salesmen (*): 1–3 per branch by customer count, 1 per MT channel.
+    const n = a.channel === 'MT' ? 1 : a.customers3m > 600 ? 3 : a.customers3m > 200 ? 2 : 1;
+    const team: string[] = [];
+    for (let k = 1; k <= n; k++) {
+      slsN += 1;
+      const sid = add({ id: `U-SLS-${code}-${k}`, username: `sls.${code.toLowerCase()}${k}`, name: personName(), role: 'salesman', managerId: brms.get(regionId)!, regionId, areaId: id, channel: a.channel });
+      team.push(sid);
+      salesmanFactor.set(sid, 0.92 + rand() * 0.16);
+      // Placeholder target (*): ~ the branch's 3-month average, split across the team.
+      const value = Math.max(1e6, Math.round(((a.net3m / 3 / n) * (0.98 + rand() * 0.17)) / 1e6) * 1e6);
+      targets.push({ period, salesmanId: sid, value });
+    }
+
+    // Real customers, biggest first, balanced over the team; TOP = top 20% of each portfolio by 3-month sales.
+    const load = new Map(team.map((t) => [t, 0]));
+    const portfolio = new Map(team.map((t) => [t, [] as Outlet[]]));
+    for (const c of catalog.customers.filter((x) => x.area === a.key)) {
+      const sid = [...load.entries()].sort((x, y) => x[1] - y[1])[0][0];
+      load.set(sid, load.get(sid)! + c.net3m);
+      const o: Outlet = { id: `O-${hash(c.key)}`, code: `C-${hash(c.key).slice(0, 6).toUpperCase()}`, name: c.name, type: c.group ? titleCaseGroup(c.group) : 'Outlet', channel: a.channel, areaId: id, distributorId: dist.id, salesmanId: sid, isTop: false, status: 'existing' };
+      portfolio.get(sid)!.push(o);
+      outlets.push(o);
+    }
+    for (const list of portfolio.values()) list.slice(0, Math.max(1, Math.ceil(list.length * 0.2))).forEach((o) => { o.isTop = true; });
+
+    // A few placeholder prospects (*) for the new-outlet pipeline.
+    team.forEach((sid, k) => {
+      PROSPECT_STAGES.filter((_, i) => i <= k % 3).forEach((stage, i) => outlets.push({
+        id: `P-${code}${k}${i}`, code: `PRS-${code}${k}${i}`, name: `${pick(OUTLET_GT)} ${pick(['Baru', 'Jaya', 'Indah', 'Lestari'])} ${pick(STREETS)} *`,
+        type: 'Prospek', channel: a.channel, areaId: id, distributorId: dist.id, salesmanId: sid, isTop: false,
+        status: stage === 'registered' ? 'existing' : 'prospek', stage,
+      }));
+    });
+  }
+
+  // Every region keeps a BRM; a region without DMA rows gets no area (its BRM sees an empty scope).
+  const skus: Sku[] = catalog.products.map((p, i) => ({ id: `S-${hash(p.key)}`, code: p.key.slice(0, 18), name: p.name, brand: p.category, category: p.category, isFocus: i < 5 }));
+  return { dataAsOf: catalog.asOf, regions, areas, users, distributors, outlets, skus, targets, history: [], sales: [], salesmanFactor };
+}
+
+const titleCaseGroup = (g: string) => g.toLowerCase().replace(/\b([a-z])/g, (x) => x.toUpperCase());
+
+/**
+ * Builds the demo database. With a DMA catalog, regions/areas/outlets/SKUs are the real DMA ones and actual sales come
+ * from the DMA facts (db.sales stays empty); salesmen, targets and the operational history stay placeholders (*).
+ */
+export function buildSeed(todayStr: string, catalog?: DmaCatalog | null): Database {
+  const rand = rng(20261228);
+  const pick = <T,>(list: readonly T[]) => list[Math.floor(rand() * list.length)];
+  let nameIdx = 0;
+  const personName = () => `${FIRST[nameIdx % FIRST.length]} ${LAST[(nameIdx++ * 5) % LAST.length]}`;
+  const now = `${todayStr}T08:00:00.000Z`;
+  const period = periodOf(todayStr);
+
+  // Working calendar: Mon–Sat, Sundays off, national holidays.
+  const holidays = [`${period.slice(0, 4)}-12-24`, `${period.slice(0, 4)}-12-25`, `${period.slice(0, 4)}-01-01`, `${period.slice(0, 4)}-08-17`];
+  const calendar = { holidays, workSaturday: true };
+
+  const useDma = !!catalog && catalog.areas.length > 0 && !!catalog.asOf;
+  const m = useDma ? dmaMaster(todayStr, catalog!, rand, pick, personName) : demoMaster(todayStr, rand, pick, personName, calendar);
+  const { regions, areas, users, distributors, outlets, skus, targets, history, sales, salesmanFactor, dataAsOf } = m;
+  const tm = 'U-TM';
+
   // Monthly action plans per area (GA-01), created by the region's BRM.
   const actionPlans: ActionPlan[] = [];
   const objectives = [
@@ -186,7 +289,7 @@ export function buildSeed(todayStr: string): Database {
       const progress = [70, 20][k] - (i % 3) * 5;
       actionPlans.push({
         id: `AP-${area.id}-${k + 1}`,
-        period,
+        period: periodOf(dataAsOf),
         areaId: area.id,
         objective,
         target,
@@ -195,7 +298,7 @@ export function buildSeed(todayStr: string): Database {
         status: progress >= 100 ? 'done' : progress > 0 ? 'in_progress' : 'not_started',
         progress: Math.max(progress, 0),
         createdBy: brm.id,
-        createdAt: `${period}-01T02:00:00.000Z`,
+        createdAt: `${periodOf(dataAsOf)}-01T02:00:00.000Z`,
       });
     });
   });
@@ -241,6 +344,7 @@ export function buildSeed(todayStr: string): Database {
   // Opportunities (GA-05), owned by each BRM.
   const opportunities = users.filter((u) => u.role === 'brm').flatMap((brm, i) => {
     const regionOutlets = outlets.filter((o) => o.status === 'existing' && users.find((u) => u.id === o.salesmanId)?.managerId === brm.id);
+    if (!regionOutlets.length) return []; // region without DMA data
     return [0, 1].map((k) => ({
       id: `OPP-${i + 1}-${k + 1}`,
       type: (['activation', 'distribution', 'acceleration'] as const)[(i + k) % 3],
@@ -263,6 +367,7 @@ export function buildSeed(todayStr: string): Database {
   const pairs: { coach: User; coached: User }[] = [];
   users.filter((u) => u.role === 'brm').forEach((brm, bi) => {
     const team = users.filter((u) => u.managerId === brm.id);
+    if (!team.length) return; // region without DMA data
     for (let k = 0; k < 2 + (bi % 2); k++) pairs.push({ coach: brm, coached: team[k % team.length] });
     if (bi % 2 === 0) pairs.push({ coach: users.find((u) => u.id === tm)!, coached: brm });
   });
@@ -317,6 +422,8 @@ export function buildSeed(todayStr: string): Database {
 
   return {
     version: SCHEMA_VERSION,
+    master: useDma ? 'dma' : 'demo',
+    dummy: { salesmen: true, targets: true, focusSkus: true, operational: true },
     seededFor: todayStr,
     dataAsOf,
     users,

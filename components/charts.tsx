@@ -16,7 +16,8 @@ function idr(v: number) {
 interface TrendPoint { day: string; label: string; actual: number | null; target: number }
 
 /** ST-02: cumulative actual (solid green) vs pro-rata target (dashed neutral reference). One y-axis. */
-export function TrendChart({ data }: { data: TrendPoint[] }) {
+export function TrendChart({ data, targetDummy = false }: { data: TrendPoint[]; targetDummy?: boolean }) {
+  const star = targetDummy ? '*' : '';
   const last = [...data].reverse().find((d) => d.actual !== null);
   return <>
     <div className="chart-box" role="img" aria-label={`Actual kumulatif ${last ? idr(last.actual!) : '0'} vs target pro-rata ${last ? idr(last.target) : '0'} per hari kerja`}>
@@ -33,13 +34,13 @@ export function TrendChart({ data }: { data: TrendPoint[] }) {
               return <div className="chart-tip">
                 <strong>Tanggal {p.label}</strong>
                 <div>Actual kumulatif <b>{p.actual === null ? '—' : `Rp ${idr(p.actual)}`}</b></div>
-                <div>Target pro-rata <b>Rp {idr(p.target)}</b></div>
+                <div>Target pro-rata{star} <b>Rp {idr(p.target)}</b></div>
                 {p.actual !== null && <div>Selisih <b>{p.actual - p.target >= 0 ? '+' : '−'}Rp {idr(Math.abs(p.actual - p.target))}</b></div>}
               </div>;
             }}
           />
           <Line type="linear" dataKey="target" stroke={TARGET} strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false}>
-            <LabelList dataKey="target" content={({ x, y, index }) => index === data.length - 1 ? <text x={Number(x) + 6} y={Number(y) + 4} fontSize={11} fill="#4d5d57">Target</text> : null} />
+            <LabelList dataKey="target" content={({ x, y, index }) => index === data.length - 1 ? <text x={Number(x) + 6} y={Number(y) + 4} fontSize={11} fill="#4d5d57">{`Target${star}`}</text> : null} />
           </Line>
           <Line type="monotone" dataKey="actual" stroke={GREEN} strokeWidth={2.5} dot={false} activeDot={{ r: 5, stroke: '#fff', strokeWidth: 2 }} connectNulls={false} isAnimationActive={false}>
             <LabelList dataKey="actual" content={({ x, y, index }) => last && data[index as number]?.day === last.day ? <text x={Number(x) + 6} y={Number(y) + 4} fontSize={11} fontWeight={700} fill="#17352c">Actual</text> : null} />
