@@ -23,13 +23,14 @@ const REGION_DEFS = [
   { id: 'R-PST', code: 'PUSAT', name: 'Pusat (Key Account)', brm: 'brm.pusat', areas: [['KAN', 'Key Account Nasional', 1.05]] },
 ] as const;
 
-/** Real BRM per region (BRM mapping). Pusat (Key Account) has none yet: it keeps a generated name. */
+/** Real BRM per region (BRM mapping). */
 export const BRM_NAMES: Record<string, string> = {
   'brm.sumatera': 'Herman',
-  'brm.jkt': 'Alif',
+  'brm.jkt': 'Fahri',
   'brm.jatim': 'Anna',
   'brm.outer': 'Nur Kholis',
   'brm.jateng': 'Endah',
+  'brm.pusat': 'Khaidar',
 };
 
 function rng(seed: number) {
