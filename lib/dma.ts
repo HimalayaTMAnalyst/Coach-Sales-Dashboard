@@ -15,7 +15,7 @@ import type { DmaCatalog } from './types.ts';
 import { loadDb, mutateDb, saveCatalog, saveFacts, audit } from './store.ts';
 import { buildSeed } from './seed.ts';
 import { today } from './dates.ts';
-import { ensureTargets, factsMaster } from './dma-facts-master.ts';
+import { ensureTargets, factsMaster, syncOutletChannels } from './dma-facts-master.ts';
 
 const SQL_SCOPE = 'https://database.windows.net/.default';
 const CPD = "UPPER(LTRIM(RTRIM(performance_flag))) = 'CPD OTC'";
@@ -256,6 +256,7 @@ async function applyDmaMaster(dataset: DashboardDataset, catalog: DmaCatalog) {
     }
     if (catalog.asOf) db.dataAsOf = catalog.asOf;
     ensureTargets(db, catalog);
+    syncOutletChannels(db, catalog);
   });
   return {
     rebuilt: rebuild,

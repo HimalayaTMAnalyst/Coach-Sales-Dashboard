@@ -34,6 +34,8 @@ export interface Outlet {
   distributorId: string;
   salesmanId: string;
   isTop: boolean;
+  /** Channel as the Sales Dashboard names it (DMA channel, e.g. GT / MTKA); demo outlets fall back to `channel`. */
+  dmaChannel?: string;
   status: 'existing' | 'prospek';
   stage?: PipelineStage;
 }
@@ -258,7 +260,7 @@ export interface DmaCatalog {
   syncedAt: string;
   areas: { key: string; regionCode: string; name: string; channel: Channel; net3m: number; customers3m: number }[];
   /** Biggest customers per area (enough for every salesman's outlet list); the rest stay in the facts only. */
-  customers: { key: string; name: string; area: string; group: string; net3m: number }[];
+  customers: { key: string; name: string; area: string; group: string; channel?: string; net3m: number }[];
   products: { key: string; name: string; category: string; net3m: number }[];
 }
 

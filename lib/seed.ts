@@ -229,7 +229,7 @@ function dmaMaster(_todayStr: string, catalog: DmaCatalog, rand: Rand, pick: <T>
     for (const c of catalog.customers.filter((x) => x.area === a.key)) {
       const sid = [...load.entries()].sort((x, y) => x[1] - y[1])[0][0];
       load.set(sid, load.get(sid)! + c.net3m);
-      const o: Outlet = { id: `O-${hash(c.key)}`, code: `C-${hash(c.key).slice(0, 6).toUpperCase()}`, name: c.name, type: c.group ? titleCaseGroup(c.group) : 'Outlet', channel: a.channel, areaId: id, distributorId: dist.id, salesmanId: sid, isTop: false, status: 'existing' };
+      const o: Outlet = { id: `O-${hash(c.key)}`, code: `C-${hash(c.key).slice(0, 6).toUpperCase()}`, name: c.name, type: c.group ? titleCaseGroup(c.group) : 'Outlet', channel: a.channel, dmaChannel: c.channel, areaId: id, distributorId: dist.id, salesmanId: sid, isTop: false, status: 'existing' };
       portfolio.get(sid)!.push(o);
       outlets.push(o);
     }

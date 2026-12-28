@@ -66,7 +66,7 @@ export function outletOptions(db: Database, viewer: User, regionId: string | nul
   const owner = new Map(db.users.map((u) => [u.id, u]));
   return db.outlets
     .filter((o) => salesmen.has(o.salesmanId) && (!regionId || owner.get(o.salesmanId)?.regionId === regionId))
-    .map((o) => ({ id: o.id, name: o.name, isTop: o.isTop, prospect: o.status === 'prospek', regionId: owner.get(o.salesmanId)?.regionId ?? '', salesmanId: o.salesmanId, salesman: owner.get(o.salesmanId)?.name ?? '' }));
+    .map((o) => ({ id: o.id, name: o.name, isTop: o.isTop, prospect: o.status === 'prospek', channel: o.dmaChannel ?? o.channel, regionId: owner.get(o.salesmanId)?.regionId ?? '', salesmanId: o.salesmanId, salesman: owner.get(o.salesmanId)?.name ?? '' }));
 }
 
 export function regionOptions(db: Database, viewer: User) {

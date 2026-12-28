@@ -120,7 +120,7 @@ export function catalogFromDashboard(ds: DashboardDataset): DmaCatalog {
     const ck = `${p.areaKey}|${customer.toUpperCase()}`;
     const c = customers.get(ck);
     if (c) c.net3m += net;
-    else customers.set(ck, { key: ck, name: titleCase(customer), area: p.areaKey, group: rd.group(row), net3m: net });
+    else customers.set(ck, { key: ck, name: titleCase(customer), area: p.areaKey, group: rd.group(row), channel: trim(rd.channel(row).toUpperCase(), 'OTHERS'), net3m: net });
     const product = rd.product(row);
     const pk = product.toUpperCase();
     const pr = products.get(pk);

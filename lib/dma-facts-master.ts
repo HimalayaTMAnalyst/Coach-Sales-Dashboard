@@ -21,6 +21,15 @@ export function factsMaster(db: Database): FactsMaster {
   };
 }
 
+/** Keeps each master outlet's Sales Dashboard channel current (also fills it in for masters built before it existed). */
+export function syncOutletChannels(db: Database, catalog: DmaCatalog) {
+  const byId = new Map(catalog.customers.filter((c) => c.channel).map((c) => [`O-${hash(c.key)}`, c.channel!]));
+  for (const o of db.outlets) {
+    const ch = byId.get(o.id);
+    if (ch && o.dmaChannel !== ch) o.dmaChannel = ch;
+  }
+}
+
 /** Placeholder targets (*) for a period without uploaded targets: the area's 3-month average split over its salesmen. */
 export function ensureTargets(db: Database, catalog: DmaCatalog) {
   const period = periodOf(db.dataAsOf);
