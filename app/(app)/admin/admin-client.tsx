@@ -6,7 +6,7 @@ import { Download, LoaderCircle, Play, RotateCcw, Star, Upload } from 'lucide-re
 import { useRuntime } from '@/components/runtime';
 import type { Settings } from '@/lib/types.ts';
 
-export function UploadBox({ kind, columns }: { kind: 'sales' | 'targets'; columns: string }) {
+export function UploadBox({ kind, columns, note }: { kind: 'sales' | 'targets' | 'region-targets'; columns: string; note?: string }) {
   const router = useRouter();
   const { toast } = useRuntime();
   const [busy, setBusy] = useState(false);
@@ -23,15 +23,15 @@ export function UploadBox({ kind, columns }: { kind: 'sales' | 'targets'; column
     if (data.imported) { toast(`${data.imported} baris diimport`); router.refresh(); }
   }
   return <div>
-    <p className="panel-note" style={{ marginTop: 0 }}>Kolom: <code>{columns}</code>. CSV dengan koma atau titik koma; angka format 1.000.000 didukung.</p>
+    <p className="panel-note" style={{ marginTop: 0 }}>{note ?? <>Kolom: <code>{columns}</code>. CSV dengan koma atau titik koma; angka format 1.000.000 didukung.</>}</p>
     <div className="form-actions" style={{ justifyContent: 'flex-start' }}>
-      <label className="btn primary">{busy ? <LoaderCircle className="spin" /> : <Upload />}Pilih file CSV
-        <input type="file" accept=".csv,text/csv" hidden disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} />
+      <label className={kind === 'targets' ? 'btn' : 'btn primary'}>{busy ? <LoaderCircle className="spin" /> : <Upload />}{kind === 'region-targets' ? 'Pilih file Excel / CSV' : 'Pilih file CSV'}
+        <input type="file" accept={kind === 'region-targets' ? '.xlsx,.csv,text/csv' : '.csv,text/csv'} hidden disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = ''; }} />
       </label>
-      <a className="btn" href={`/api/export?template=${kind}`}><Download />Template</a>
+      {kind !== 'region-targets' && <a className="btn" href={`/api/export?template=${kind}`}><Download />Template</a>}
     </div>
     {result && <div className={result.imported ? 'panel-note' : 'error-box'}>
-      {result.imported ? `✓ ${result.imported} baris diimport${result.replaced ? `, ${result.replaced} baris lama diganti` : ''}.` : 'Tidak ada baris yang diimport.'}
+      {result.imported ? `✓ ${result.imported} ${kind === 'region-targets' ? 'target region/channel' : 'baris'} diimport${result.replaced ? `, ${result.replaced} baris lama diganti` : ''}.` : 'Tidak ada baris yang diimport.'}
       {result.errors.length > 0 && <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{result.errors.map((e) => <li key={e}>{e}</li>)}</ul>}
     </div>}
   </div>;

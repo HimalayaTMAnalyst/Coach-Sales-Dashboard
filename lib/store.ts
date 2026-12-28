@@ -13,6 +13,7 @@ import { SCHEMA_VERSION } from './types.ts';
 import { buildSeed } from './seed.ts';
 import { periodOf, today } from './dates.ts';
 import { runAlerts } from './alerts.ts';
+import { allocateRegionTargets, hasRegionTargets } from './region-targets.ts';
 import { KEY, kv } from './kv.ts';
 
 // ---------- backend: local file ----------
@@ -170,7 +171,15 @@ async function mutateOnce<T>(fn: (db: Database) => T): Promise<T> {
 }
 
 export async function resetDb(): Promise<Database> {
-  const db = await withFacts(buildSeed(today(), await loadCatalog()));
+  const catalog = await loadCatalog();
+  const before = await loadDb().catch(() => null);
+  const db = await withFacts(buildSeed(today(), catalog));
+  // Uploaded FY targets (region / MT channel) are kept: the rebuilt salesmen get their split.
+  if (before?.regionTargets?.length) {
+    db.regionTargets = before.regionTargets;
+    allocateRegionTargets(db, catalog);
+    if (hasRegionTargets(db, periodOf(db.dataAsOf))) db.dummy = { ...(db.dummy ?? { salesmen: true, focusSkus: true, operational: true, targets: false }), targets: false };
+  }
   runAlerts(db, today());
   db.lastAlertRun = today();
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {

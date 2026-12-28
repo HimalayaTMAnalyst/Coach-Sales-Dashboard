@@ -4,7 +4,7 @@ import { loadDb, loadDma } from '@/lib/store.ts';
 import { dmaAuth } from '@/lib/dma.ts';
 import { can } from '@/lib/permissions.ts';
 import { daysInPeriod, fmtPeriod, periodOf } from '@/lib/dates.ts';
-import { isWorkingDay, workingDays } from '@/lib/kpi.ts';
+import { fmtIdr, isWorkingDay, workingDays } from '@/lib/kpi.ts';
 import { userName } from '@/lib/view.ts';
 import { Panel } from '@/components/ui';
 import { CalendarEditor, ChecklistTemplate, DmaControls, FocusSkus, JobControls, SettingsForm, TopOutlets, UploadBox } from './admin-client';
@@ -15,6 +15,7 @@ export default async function AdminPage() {
   const db = await loadDb();
   const period = periodOf(db.dataAsOf);
   const dma = await loadDma();
+  const regionTargetMonths = [...(db.regionTargets ?? []).reduce((m, t) => m.set(t.period, (m.get(t.period) ?? 0) + Math.max(0, t.value)), new Map<string, number>())].sort((a, b) => a[0].localeCompare(b[0]));
   const dmaConn = await dmaAuth();
   const days = daysInPeriod(period).map((d) => ({ date: d, working: isWorkingDay(d, db.calendar), holiday: db.calendar.holidays.includes(d) }));
   return <div className="page">
@@ -32,16 +33,20 @@ export default async function AdminPage() {
               ['Outlet (customer DMA terbesar per area)', db.outlets.filter((o) => o.id.startsWith('O-')).length],
               ['SKU (terlaris 3 bulan)', db.skus.length],
               ['Salesman (dummy*)', db.users.filter((u) => u.role === 'salesman').length],
-            ].map(([l, v]) => <div key={String(l)} className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>{l}</span><b>{Number(v).toLocaleString('id-ID')}</b></div>)}
+            ].map(([l, v]) => <div key={String(l)} className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>{l}</span><b>{Number(v).toLocaleString('en-US')}</b></div>)}
           </div>
-          {(dma.master?.unmapped.net ?? 0) !== 0 && <div className="error-box">Rp {Math.round(dma.master!.unmapped.net).toLocaleString('id-ID')} dari area baru belum masuk master ({dma.master!.unmapped.areas.slice(0, 4).join(', ')}). Tekan “Reset & bangun ulang data” untuk memasukkannya.</div>}
+          {(dma.master?.unmapped.net ?? 0) !== 0 && <div className="error-box">Rp {Math.round(dma.master!.unmapped.net).toLocaleString('en-US')} dari area baru belum masuk master ({dma.master!.unmapped.areas.slice(0, 4).join(', ')}). Tekan “Reset & bangun ulang data” untuk memasukkannya.</div>}
           <p className="panel-note">Customer di luar daftar outlet tetap dihitung di total area/region/nasional. Upload sales CSV dinonaktifkan selama sumbernya DMA.</p>
         </Panel>
-        : <Panel title="Upload data sales harian" sub={`Data saat ini s/d ${db.dataAsOf} · ${db.sales.length.toLocaleString('id-ID')} baris`}>
+        : <Panel title="Upload data sales harian" sub={`Data saat ini s/d ${db.dataAsOf} · ${db.sales.length.toLocaleString('en-US')} baris`}>
           <UploadBox kind="sales" columns="date, outlet_code, sku_code, qty, value" />
         </Panel>}
-      <Panel title={<>Upload target{db.dummy?.targets !== false && <sup className="dummy-mark" title="Target saat ini masih dummy">*</sup>}</>} sub={`Target ${fmtPeriod(period)}: ${db.targets.filter((t) => t.period === period).length} salesman${db.dummy?.targets !== false ? ' · masih dummy — upload target asli untuk menghapus tanda *' : ' · dari upload'}`}>
-        <UploadBox kind="targets" columns="period (YYYY-MM), salesman_username, value" />
+      <Panel title={<>Upload target{db.dummy?.targets !== false && <sup className="dummy-mark" title="Target saat ini masih dummy">*</sup>}</>} sub={`Target ${fmtPeriod(period)}: ${fmtIdr(db.targets.filter((t) => t.period === period).reduce((s, t) => s + t.value, 0))}${db.dummy?.targets !== false ? ' · masih dummy — upload sheet target untuk menghapus tanda *' : regionTargetMonths.length ? ' · dari sheet target' : ' · dari upload'}`}>
+        <UploadBox kind="region-targets" columns="" note="Sheet target FY (.xlsx atau CSV): baris bulan (tanggal), lalu satu baris per region DMA (SUMATERA, CENTRAL JAVA, …) dan channel MT (HABA, MMKA, MTKA). Total diabaikan. Target region dibagi ke area menurut penjualan DMA 3 bulan, lalu rata ke salesman." />
+        {regionTargetMonths.length > 0 && <p className="panel-note">Target sheet tersimpan: {regionTargetMonths.map(([p, v]) => `${fmtPeriod(p)} ${fmtIdr(v)}`).join(' · ')}</p>}
+        <details style={{ marginTop: 10 }}><summary className="panel-note" style={{ cursor: 'pointer' }}>Atau upload target per salesman (CSV)</summary>
+          <UploadBox kind="targets" columns="period (YYYY-MM), salesman_username, value" />
+        </details>
       </Panel>
     </div>
 

@@ -8,9 +8,9 @@ const GRID = '#edf1ed';
 const AXIS = { fontSize: 11, fill: '#6d7b76' };
 
 function idr(v: number) {
-  if (Math.abs(v) >= 1e9) return `${(v / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 2 })} M`;
-  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 0 })} jt`;
-  return v.toLocaleString('id-ID');
+  if (Math.abs(v) >= 1e9) return `${(v / 1e9).toLocaleString('en-US', { maximumFractionDigits: 2 })} B`;
+  if (Math.abs(v) >= 1e6) return `${(v / 1e6).toLocaleString('en-US', { maximumFractionDigits: 0 })} Mn`;
+  return v.toLocaleString('en-US');
 }
 
 interface TrendPoint { day: string; label: string; actual: number | null; target: number }

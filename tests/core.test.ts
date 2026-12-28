@@ -8,6 +8,7 @@ import { runAlerts } from '../lib/alerts.ts';
 import { can, scopeSalesmen } from '../lib/permissions.ts';
 import { importSales, parseCsv } from '../lib/csv.ts';
 import type { Database } from '../lib/types.ts';
+import { mergeRegionTargets, parseTargetSheet } from '../lib/region-targets.ts';
 
 const SETTINGS = { onTrackPct: 100, atRiskPct: 90, statusFromWorkday: 5 };
 
@@ -245,7 +246,7 @@ test('DMA from Sales Dashboard dataset: daily (current + previous month) and 13-
 
 test('DMA master + facts: national / region / area actuals equal the DMA totals; MT channels land in Pusat', async () => {
   const { catalogFromDashboard, factsFromDashboard } = await import('../lib/dma-dashboard-parse.ts');
-  const { factsMaster } = await import('../lib/dma-facts-master.ts');
+  const { factsMaster, ensureTargets } = await import('../lib/dma-facts-master.ts');
   const { attachFacts } = await import('../lib/facts.ts');
   const { kpiFor, salesmenWhere, comparisons, breakdowns } = await import('../lib/analytics.ts');
   // 3 months; 2 regions × 2 branches + an MT (MMKA) channel; 400 customers in one branch (more than the outlet cap).
@@ -294,4 +295,29 @@ test('DMA master + facts: national / region / area actuals equal the DMA totals;
   assert.equal(Math.round(bd.skus.reduce((a, s) => a + s.value, 0)), decTotal);
   assert.ok(db.targets.every((t) => t.period === '2026-12'));
   assert.equal(db.dummy?.targets, true);
+  // FY target sheet: region / MT-channel rows per month (millions), totals ignored; split to salesmen keeps the sums.
+  const grid = [
+    [null, 'TARGET', null, 46357, 46388, 46419],
+    [null, 'MT DIRECT', 'MMKA', 3, 4, 4],
+    [null, null, 'TOTAL MT', 3, 4, 4],
+    [null, 'REGION', 'CENTRAL JAVA', 1.5, -0.2, 1],
+    [null, null, 'SUMATERA', 2, 2, 2],
+    [null, 'NATIONAL', null, 6.5, 6, 7],
+  ];
+  const sheet = parseTargetSheet(grid, db.regions.map((r) => r.code));
+  assert.deepEqual(sheet.errors, []);
+  assert.equal(sheet.targets.length, 9);
+  assert.deepEqual(sheet.targets.find((t) => t.period === '2026-12' && t.key === 'MT|MMKA'), { period: '2026-12', key: 'MT|MMKA', value: 3e6 });
+  mergeRegionTargets(db, sheet.targets, catalog);
+  assert.ok(ensureTargets(db, catalog));
+  assert.equal(db.dummy?.targets, false);
+  const tgt = (pred: (u: Database['users'][number]) => boolean, period = '2026-12') => {
+    const ids = new Set(salesmenWhere(db, pred));
+    return Math.round(db.targets.filter((t) => t.period === period && ids.has(t.salesmanId)).reduce((a, t) => a + t.value, 0) / 1000);
+  };
+  assert.equal(tgt((u) => u.regionId === region('CENTRAL JAVA')), 1500);
+  assert.equal(tgt((u) => u.regionId === region('SUMATERA')), 2000);
+  assert.equal(tgt((u) => u.regionId === region('PUSAT')), 3000); // MMKA only: HABA / MTKA had no sheet row
+  assert.equal(tgt((u) => u.regionId === region('CENTRAL JAVA'), '2027-01'), 0); // negative sheet value → 0
+  assert.equal(kpiFor(db, salesmenWhere(db, (u) => u.regionId === region('SUMATERA'))).target, 2e6);
 });

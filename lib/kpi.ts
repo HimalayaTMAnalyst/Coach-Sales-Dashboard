@@ -76,13 +76,14 @@ export const STATUS_LABEL: Record<AreaStatus, string> = {
 export function fmtIdr(value: number, compact = true): string {
   const abs = Math.abs(value);
   const sign = value < 0 ? '−' : '';
-  if (!compact) return `${sign}Rp ${Math.round(abs).toLocaleString('id-ID')}`;
-  if (abs >= 1e9) return `${sign}Rp ${(abs / 1e9).toLocaleString('id-ID', { maximumFractionDigits: 2 })} M`;
-  if (abs >= 1e6) return `${sign}Rp ${(abs / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 1 })} jt`;
-  if (abs >= 1e3) return `${sign}Rp ${(abs / 1e3).toLocaleString('id-ID', { maximumFractionDigits: 0 })} rb`;
+  if (!compact) return `${sign}Rp ${Math.round(abs).toLocaleString('en-US')}`;
+  // English units: B (billion), Mn (million), K (thousand), decimal point.
+  if (abs >= 1e9) return `${sign}Rp ${(abs / 1e9).toLocaleString('en-US', { maximumFractionDigits: 2 })} B`;
+  if (abs >= 1e6) return `${sign}Rp ${(abs / 1e6).toLocaleString('en-US', { maximumFractionDigits: 1 })} Mn`;
+  if (abs >= 1e3) return `${sign}Rp ${(abs / 1e3).toLocaleString('en-US', { maximumFractionDigits: 0 })} K`;
   return `${sign}Rp ${Math.round(abs)}`;
 }
 
 export function fmtPct(value: number, digits = 1): string {
-  return `${value.toLocaleString('id-ID', { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
+  return `${value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
 }

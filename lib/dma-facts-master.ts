@@ -3,6 +3,7 @@ import type { Database, DmaCatalog } from './types.ts';
 import type { FactsMaster } from './dma-dashboard-parse.ts';
 import { periodOf } from './dates.ts';
 import { hash } from './dma-placement.ts';
+import { allocateRegionTargets, hasRegionTargets } from './region-targets.ts';
 
 /** Who sells where, as the facts need it. */
 export function factsMaster(db: Database): FactsMaster {
@@ -33,6 +34,12 @@ export function syncOutletChannels(db: Database, catalog: DmaCatalog) {
 /** Placeholder targets (*) for a period without uploaded targets: the area's 3-month average split over its salesmen. */
 export function ensureTargets(db: Database, catalog: DmaCatalog) {
   const period = periodOf(db.dataAsOf);
+  // The FY target sheet covers this month: real targets (re-split, the area weights may have moved).
+  if (hasRegionTargets(db, period)) {
+    allocateRegionTargets(db, catalog);
+    db.dummy = { ...(db.dummy ?? { salesmen: true, focusSkus: true, operational: true, targets: false }), targets: false };
+    return true;
+  }
   if (db.targets.some((t) => t.period === period)) return false;
   const areaAvg = new Map(catalog.areas.map((a) => [`A-${hash(a.key)}`, a.net3m / 3]));
   const salesmen = db.users.filter((u) => u.role === 'salesman' && u.areaId);

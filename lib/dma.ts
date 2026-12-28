@@ -250,8 +250,10 @@ async function applyDmaMaster(dataset: DashboardDataset, catalog: DmaCatalog) {
   await saveFacts(facts);
   await mutateDb((db) => {
     if (db.master !== 'dma') {
+      const regionTargets = db.regionTargets; // uploaded FY targets survive the rebuild
       for (const key of Object.keys(db)) delete (db as unknown as Record<string, unknown>)[key];
       Object.assign(db, structuredClone(masterDb));
+      if (regionTargets?.length) db.regionTargets = regionTargets;
       audit(db, { userId: 'system', entity: 'dma', entityId: 'master', action: 'dma.master', detail: `Master dari DMA s/d ${catalog.asOf}` });
     }
     if (catalog.asOf) db.dataAsOf = catalog.asOf;

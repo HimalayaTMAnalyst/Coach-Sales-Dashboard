@@ -45,6 +45,9 @@ export interface Sku { id: string; code: string; name: string; brand: string; ca
 /** Monthly target per salesman (area/region/national targets are the sum). */
 export interface Target { period: string; salesmanId: string; value: number }
 
+/** Monthly target of a DMA region (region code) or an MT channel (`MT|HABA`), from the FY target sheet. */
+export interface RegionTarget { period: string; key: string; value: number }
+
 /** Daily secondary sales line (data H-1 from DMS / upload). */
 export interface Sale { date: string; outletId: string; skuId: string; qty: number; value: number }
 
@@ -207,6 +210,8 @@ export interface Database {
   outlets: Outlet[];
   skus: Sku[];
   targets: Target[];
+  /** Region / MT-channel targets as uploaded; salesman targets of those months are split from them. */
+  regionTargets?: RegionTarget[];
   sales: Sale[];
   history: HistoricalSale[];
   calendar: Calendar;

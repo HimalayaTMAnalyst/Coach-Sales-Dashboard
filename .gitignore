@@ -11,3 +11,6 @@ next-env.d.ts
 # Internal requirements doc — kept out of the (public) repo
 /PRD*.md
 /.vscode/
+# Internal target sheets — confidential, uploaded through Admin
+/Target/
+*.xlsx
