@@ -93,7 +93,9 @@ Data is generated for the current month into `data/db.json` (delete it, or Admin
 KPI formulas (`lib/kpi.ts`): Achievement = A/T · Gap = T−A · Run rate = A/d · Required = (T−A)/(D−d) ·
 Projected = A + run rate × (D−d), with d/D = **effective working days** (Sundays & holidays excluded; status hidden before workday 5).
 
-## DMA connection (Microsoft Fabric)
+## DMA connection
+
+Preferred: set `SALES_DASHBOARD_USERNAME` / `SALES_DASHBOARD_PASSWORD` (a dedicated Himalaya Sales Dashboard account; optional `SALES_DASHBOARD_URL`). The app logs in, downloads the dashboard's published DMA dataset (`/api/dma-dataset`), logs out and keeps only aggregates, so the numbers match the DMA dashboard. Fallback below: Fabric directly.
 
 Full list of Vercel keys: [docs/VERCEL_ENV.md](docs/VERCEL_ENV.md). Required: `FABRIC_SQL_HOST`, `FABRIC_DATABASE`, `FABRIC_TENANT_ID`
 (optional `FABRIC_DMA_TABLE`). Then, as `tm`: Admin → *Hubungkan akun Microsoft* → enter the code at microsoft.com/devicelogin with a

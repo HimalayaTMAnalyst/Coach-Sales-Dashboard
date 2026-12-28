@@ -208,3 +208,37 @@ test('DMA summary: MTD vs previous month same days, per region and per branch', 
   assert.deepEqual(sum.rows, [{ key: 'MEDAN', mtd: 100, prev: 80 }]);
   assert.equal(dmaSummary(null, null), null);
 });
+
+test('DMA from Sales Dashboard dataset: daily (current + previous month) and 13-month monthly aggregates', async () => {
+  const { snapshotFromDashboard } = await import('../lib/dma-dashboard-parse.ts');
+  const ds = {
+    dimensions: {
+      periods: ['2025-11', '2026-10', '2026-11', '2026-12'],
+      regions: ['Sumatera', 'CENTRAL JAVA'],
+      channels: ['gt', 'MT'],
+      categories: ['Face Care', 'Baby Care'],
+      branches: ['MEDAN', 'SEMARANG'],
+      dates: ['2026-10-31', '2026-11-03', '2026-12-26', '2026-12-27'],
+    },
+    rows: [
+      // period region channel sub cat grp cust prod net qty .. .. date .. .. .. branch
+      [3, 0, 0, 0, 0, 0, 0, 0, 100, 2, 0, 0, 3, 0, null, 0, 0],
+      [3, 0, 0, 0, 0, 0, 0, 0, 50, 1, 0, 0, 3, 0, null, 0, 0], // same bucket → summed
+      [3, 1, 1, 0, 1, 0, 0, 0, 70, 1, 0, 0, 2, 0, null, 0, 1],
+      [2, 0, 0, 0, 0, 0, 0, 0, 40, 1, 0, 0, 1, 0, null, 0, 0], // previous month → daily too
+      [1, 0, 0, 0, 0, 0, 0, 0, 30, 1, 0, 0, 0, 0, null, 0, 0], // two months back → monthly only
+      [0, 0, 0, 0, 0, 0, 0, 0, 999, 1], // older than 13 months → dropped
+    ],
+  };
+  const snap = snapshotFromDashboard(ds, 'test');
+  assert.equal(snap.maxDate, '2026-12-27');
+  const d27 = snap.daily.find((r) => r.date === '2026-12-27')!;
+  assert.deepEqual([d27.region, d27.branch, d27.channel, d27.net, d27.qty], ['SUMATERA', 'MEDAN', 'GT', 150, 3]);
+  assert.equal(snap.daily.length, 3); // 27 Dec, 26 Dec, 3 Nov
+  assert.ok(!snap.daily.some((r) => r.date === '2026-10-31'));
+  const dec = snap.monthly.filter((m) => m.period === '2026-12');
+  assert.equal(dec.reduce((s, m) => s + m.net, 0), 220);
+  assert.ok(snap.monthly.some((m) => m.period === '2026-10' && m.net === 30));
+  assert.ok(!snap.monthly.some((m) => m.period === '2025-11'));
+  assert.equal(dec.find((m) => m.region === 'CENTRAL JAVA')!.category, 'Baby Care');
+});

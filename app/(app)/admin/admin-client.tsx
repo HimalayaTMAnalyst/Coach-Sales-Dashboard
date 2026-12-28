@@ -135,8 +135,9 @@ export function JobControls() {
 
 type DmaConn = {
   missing: string[];
-  mode: 'delegated' | 'service' | null;
+  mode: 'dashboard' | 'delegated' | 'service' | null;
   servicePrincipal: boolean;
+  dashboardHost: string;
   auth: { connected: true; account: string; connectedAt: string; updatedAt: string; lastError?: string } | { connected: false };
 };
 type DeviceCode = { userCode: string; verificationUri: string; expiresAt: string; interval: number };
@@ -207,10 +208,12 @@ export function DmaControls({ conn, status }: { conn: DmaConn; status: { lastAtt
 
     <div className="list">
       <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}>
-        <span>Login Fabric</span>
-        <b>{a.connected
-          ? <span className="status on_track">✓ {a.account}</span>
-          : conn.servicePrincipal ? <span className="status at_risk">Service principal</span> : <span className="status off_track">Belum terhubung</span>}</b>
+        <span>Sumber data</span>
+        <b>{conn.mode === 'dashboard'
+          ? <span className="status on_track">✓ Sales Dashboard · {conn.dashboardHost}</span>
+          : a.connected
+            ? <span className="status on_track">✓ Fabric · {a.account}</span>
+            : conn.servicePrincipal ? <span className="status at_risk">Fabric · service principal</span> : <span className="status off_track">Belum terhubung</span>}</b>
       </div>
       {a.connected && <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Dihubungkan</span><b>{when(a.connectedAt)}</b></div>}
       <div className="list-item" style={{ gridTemplateColumns: '1fr auto' }}><span>Data DMA s/d</span><b>{status.maxDate ?? '—'}</b></div>
@@ -231,12 +234,14 @@ export function DmaControls({ conn, status }: { conn: DmaConn; status: { lastAtt
     </div>}
 
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-      {!device && <button className={a.connected ? 'btn' : 'btn primary'} disabled={Boolean(busy)} onClick={connect}>
+      {!device && conn.mode !== 'dashboard' && <button className={a.connected ? 'btn' : 'btn primary'} disabled={Boolean(busy)} onClick={connect}>
         {busy === 'connect' ? <LoaderCircle className="spin" /> : null}{a.connected ? 'Ganti akun Microsoft' : 'Hubungkan akun Microsoft'}
       </button>}
-      <button className={a.connected ? 'btn primary' : 'btn'} disabled={Boolean(busy) || Boolean(device) || !ready} onClick={() => sync()}>{busy === 'sync' ? <LoaderCircle className="spin" /> : <Play />}Sync DMA sekarang</button>
+      <button className={a.connected || conn.mode === 'dashboard' ? 'btn primary' : 'btn'} disabled={Boolean(busy) || Boolean(device) || !ready} onClick={() => sync()}>{busy === 'sync' ? <LoaderCircle className="spin" /> : <Play />}Sync DMA sekarang</button>
       {a.connected && <button className="btn danger" disabled={Boolean(busy)} onClick={disconnect}>Putuskan</button>}
     </div>
-    <p className="panel-note">Login memakai akun Microsoft pribadi yang sudah punya akses Fabric (cara yang sama dengan Sales Dashboard); token disimpan terenkripsi di server. Sync otomatis setiap hari 06.00 WIB. Login perlu diulang jika password berganti atau 90 hari tidak dipakai.</p>
+    <p className="panel-note">{conn.mode === 'dashboard'
+      ? <>Data diambil dari Sales Dashboard dengan akun <code>SALES_DASHBOARD_USERNAME</code>, jadi angkanya sama dengan dashboard DMA. Sync otomatis setiap hari 06.00 WIB.</>
+      : <>Isi <code>SALES_DASHBOARD_USERNAME</code> dan <code>SALES_DASHBOARD_PASSWORD</code> di Vercel untuk mengambil data dari Sales Dashboard (disarankan). Alternatif: login akun Microsoft yang punya akses ke warehouse Fabric; token disimpan terenkripsi. Sync otomatis setiap hari 06.00 WIB.</>}</p>
   </div>;
 }

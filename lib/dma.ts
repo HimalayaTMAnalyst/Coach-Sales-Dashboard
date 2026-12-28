@@ -1,4 +1,6 @@
-// DMA secondary sales from Microsoft Fabric — the same warehouse table the Himalaya Sales Dashboard syncs
+// DMA secondary sales. Preferred source: the Himalaya Sales Dashboard's published DMA dataset (it already syncs
+// Fabric; we log in with a dedicated dashboard account and aggregate). Fallback: Microsoft Fabric directly — the same
+// warehouse table the Sales Dashboard syncs
 // (analytics.secondary_dma_sales, CPD OTC rows). Read-only; signs in with a delegated Microsoft login or a service principal; aggregated in SQL so
 // only a few thousand rows come back: daily per region × branch × channel for the current and previous month,
 // and monthly per region × channel × category for 13 months (MoM / YoY).
@@ -7,39 +9,83 @@ import { Connection, Request } from 'tedious';
 import type { DmaDaily, DmaMonthly, DmaSnapshot, DmaStore } from './types.ts';
 import { loadDma, loadFabricAuth, saveDma } from './store.ts';
 import { delegatedAccessToken, fabricAuthStatus } from './fabric-auth.ts';
+import { gunzipSync } from 'node:zlib';
+import { snapshotFromDashboard, type DashboardDataset } from './dma-dashboard-parse.ts';
 
 const SQL_SCOPE = 'https://database.windows.net/.default';
 const CPD = "UPPER(LTRIM(RTRIM(performance_flag))) = 'CPD OTC'";
 
+/** Env value without surrounding spaces / quotes (a value pasted as "APAC DWH" in Vercel keeps its quotes). */
+const env = (name: string) => (process.env[name] ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+
 export function dmaSettings() {
-  const env = process.env;
   return {
-    host: env.FABRIC_SQL_HOST || '',
-    database: env.FABRIC_DATABASE || '',
-    table: env.FABRIC_DMA_TABLE || 'analytics.secondary_dma_sales',
-    tenantId: env.FABRIC_TENANT_ID || env.ENTRA_TENANT_ID || '',
-    clientId: env.FABRIC_CLIENT_ID || '',
-    clientSecret: env.FABRIC_CLIENT_SECRET || '',
+    dashboardUrl: (env('SALES_DASHBOARD_URL') || 'https://sales-himalaya.web.id').replace(/\/+$/, ''),
+    dashboardUser: env('SALES_DASHBOARD_USERNAME'),
+    dashboardPassword: env('SALES_DASHBOARD_PASSWORD'),
+    host: env('FABRIC_SQL_HOST'),
+    database: env('FABRIC_DATABASE'),
+    table: env('FABRIC_DMA_TABLE') || 'analytics.secondary_dma_sales',
+    tenantId: env('FABRIC_TENANT_ID') || env('ENTRA_TENANT_ID'),
+    clientId: env('FABRIC_CLIENT_ID'),
+    clientSecret: env('FABRIC_CLIENT_SECRET'),
   };
 }
 
-export type DmaMode = 'delegated' | 'service' | null;
+export type DmaMode = 'dashboard' | 'delegated' | 'service' | null;
 
 /**
- * How the connector signs in. Delegated (a Trade Marketing user's own Microsoft login, like the Sales Dashboard)
- * wins when connected; otherwise the service principal from FABRIC_CLIENT_ID / FABRIC_CLIENT_SECRET.
+ * Where the data comes from, in order: the Sales Dashboard (SALES_DASHBOARD_USERNAME / _PASSWORD), then Fabric with a
+ * connected Microsoft account (delegated), then Fabric with the service principal (FABRIC_CLIENT_ID / _SECRET).
  */
 export async function dmaAuth() {
   const s = dmaSettings();
-  const missing = [
+  const dashboard = Boolean(s.dashboardUser && s.dashboardPassword);
+  const auth = fabricAuthStatus(await loadFabricAuth());
+  const servicePrincipal = Boolean(s.clientId && s.clientSecret);
+  const fabricMissing = [
     !s.host && 'FABRIC_SQL_HOST',
     !s.database && 'FABRIC_DATABASE',
     !s.tenantId && 'FABRIC_TENANT_ID',
   ].filter(Boolean) as string[];
-  const auth = fabricAuthStatus(await loadFabricAuth());
-  const servicePrincipal = Boolean(s.clientId && s.clientSecret);
-  const mode: DmaMode = auth.connected ? 'delegated' : servicePrincipal ? 'service' : null;
-  return { missing, mode, servicePrincipal, auth, ready: missing.length === 0 && mode !== null };
+  const mode: DmaMode = dashboard ? 'dashboard' : auth.connected ? 'delegated' : servicePrincipal ? 'service' : null;
+  const missing = dashboard ? [] : fabricMissing;
+  return { missing, mode, servicePrincipal, dashboard, dashboardHost: new URL(s.dashboardUrl).host, auth, ready: missing.length === 0 && mode !== null };
+}
+
+/** Logs in to the Sales Dashboard, downloads its published DMA dataset (gzip JSON), logs out, aggregates. */
+async function fetchFromDashboard(): Promise<DmaSnapshot> {
+  const s = dmaSettings();
+  const base = s.dashboardUrl;
+  const origin = new URL(base).origin;
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: origin },
+    body: JSON.stringify({ username: s.dashboardUser, password: s.dashboardPassword }),
+    redirect: 'manual',
+  }).catch(() => null);
+  if (!login) throw new Error(`Sales Dashboard (${new URL(base).host}) tidak bisa dihubungi.`);
+  if (!login.ok) {
+    const body = (await login.json().catch(() => ({}))) as { error?: string };
+    throw new Error(`Login Sales Dashboard gagal (${login.status}): ${body.error ?? 'cek SALES_DASHBOARD_USERNAME / PASSWORD'}`);
+  }
+  const cookie = (login.headers.getSetCookie?.() ?? [login.headers.get('set-cookie') ?? ''])
+    .map((c) => c.split(';')[0])
+    .filter((c) => c.startsWith('rbp_session='))
+    .join('; ');
+  if (!cookie) throw new Error('Login Sales Dashboard tidak mengembalikan sesi.');
+  try {
+    const res = await fetch(`${base}/api/dma-dataset`, { headers: { Cookie: cookie, Accept: 'application/json, application/gzip' } });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(`Sales Dashboard menolak data DMA (${res.status}): ${body.error ?? ''}`.trim());
+    }
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const text = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes).toString('utf8') : bytes.toString('utf8');
+    return snapshotFromDashboard(JSON.parse(text) as DashboardDataset, `Sales Dashboard · ${new URL(base).host}`);
+  } finally {
+    await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { Cookie: cookie, Origin: origin }, redirect: 'manual' }).catch(() => null);
+  }
 }
 
 export const dmaConfigured = async () => (await dmaAuth()).ready;
@@ -64,7 +110,7 @@ async function servicePrincipalToken(): Promise<string> {
   return body.access_token;
 }
 
-async function accessToken(mode: DmaMode): Promise<string> {
+async function accessToken(mode: Exclude<DmaMode, 'dashboard'>): Promise<string> {
   return mode === 'delegated' ? delegatedAccessToken() : servicePrincipalToken();
 }
 
@@ -118,6 +164,7 @@ const num = (v: unknown) => (typeof v === 'number' ? v : Number(v ?? 0)) || 0;
 const txt = (v: unknown, fallback = '') => String(v ?? '').trim() || fallback;
 
 export async function fetchDmaSnapshot(mode: DmaMode): Promise<DmaSnapshot> {
+  if (mode === 'dashboard') return fetchFromDashboard();
   const s = dmaSettings();
   const table = tableName(s.table);
   const token = await accessToken(mode);
@@ -159,7 +206,7 @@ export async function syncDma(): Promise<DmaStore> {
   const lastAttempt = new Date().toISOString();
   const auth = await dmaAuth();
   if (!auth.ready) {
-    const what = [...auth.missing, ...(auth.mode ? [] : ['login akun Microsoft (Admin → Hubungkan)'])];
+    const what = [...auth.missing, ...(auth.mode ? [] : ['SALES_DASHBOARD_USERNAME / SALES_DASHBOARD_PASSWORD'])];
     const next = { ...store, lastAttempt, ok: false, error: `Belum dikonfigurasi: ${what.join(', ')}` };
     await saveDma(next);
     return next;

@@ -30,8 +30,8 @@ export default async function AdminPage() {
       </Panel>
     </div>
 
-    <Panel className="mt" id="dma" title="Koneksi DMA (Microsoft Fabric)" sub="Secondary sales yang sama dengan Himalaya Sales Dashboard · tabel analytics.secondary_dma_sales">
-      <DmaControls conn={{ missing: dmaConn.missing, mode: dmaConn.mode, servicePrincipal: dmaConn.servicePrincipal, auth: dmaConn.auth }} status={{ lastAttempt: dma.lastAttempt, ok: dma.ok, error: dma.error, maxDate: dma.snapshot?.maxDate, syncedAt: dma.snapshot?.syncedAt, rows: (dma.snapshot?.daily.length ?? 0) + (dma.snapshot?.monthly.length ?? 0) }} />
+    <Panel className="mt" id="dma" title="Koneksi DMA (Microsoft Fabric)" sub="Secondary sales yang sama dengan Himalaya Sales Dashboard (CPD OTC)">
+      <DmaControls conn={{ missing: dmaConn.missing, mode: dmaConn.mode, servicePrincipal: dmaConn.servicePrincipal, dashboardHost: dmaConn.dashboardHost, auth: dmaConn.auth }} status={{ lastAttempt: dma.lastAttempt, ok: dma.ok, error: dma.error, maxDate: dma.snapshot?.maxDate, syncedAt: dma.snapshot?.syncedAt, rows: (dma.snapshot?.daily.length ?? 0) + (dma.snapshot?.monthly.length ?? 0) }} />
     </Panel>
 
     <div className="grid-2 even">

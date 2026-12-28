@@ -28,7 +28,20 @@ Daftar semua key yang harus ada di **Vercel → Project `coach-sales-himalaya` �
 
 (`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` juga diterima sebagai alternatif nama.)
 
-## 3. DMA — Microsoft Fabric (secondary sales)
+## 3. DMA — dari Himalaya Sales Dashboard (dipakai)
+
+App login ke Sales Dashboard dengan akun khusus, mengambil dataset DMA yang sudah dipublikasikan di sana, lalu meringkasnya.
+Angka DMA jadi **sama persis** dengan dashboard DMA, tanpa akses Fabric/IT.
+
+| Key | Nilai / sumber |
+| --- | --- |
+| `SALES_DASHBOARD_URL` | *Opsional* — default `https://sales-himalaya.web.id`. |
+| `SALES_DASHBOARD_USERNAME` | Username akun Sales Dashboard khusus untuk Coach Sales (dibuat Superadmin, role Trade Marketing). |
+| `SALES_DASHBOARD_PASSWORD` | Password akun itu. Jika password diganti di Sales Dashboard, ganti juga di sini lalu redeploy. |
+
+Bila kedua key ini terisi, sumber ini yang dipakai; bagian 4 (Fabric) hanya cadangan dan boleh dikosongkan.
+
+## 4. DMA — Microsoft Fabric langsung (cadangan)
 
 | Key | Nilai / sumber |
 | --- | --- |
