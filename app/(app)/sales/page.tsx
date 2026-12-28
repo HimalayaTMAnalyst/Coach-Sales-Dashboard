@@ -188,7 +188,7 @@ export default async function SalesPage({ searchParams }: { searchParams: SP }) 
         </table></div>
       </Panel>}
 
-      {dmaStore && <Panel className="mt" title="DMA secondary sales" sub={dma ? `Sumber Fabric (sama dengan Himalaya Sales Dashboard) · net DBP CPD OTC · data s/d ${fmtShort(dma.maxDate)}${dmaStore.snapshot ? ` · sync ${new Date(dmaStore.snapshot.syncedAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })}` : ''}` : 'Belum ada data DMA'}>
+      {dmaStore && <Panel className="mt" title="DMA secondary sales" sub={dma ? `Sumber ${dmaStore.snapshot?.table.startsWith("Sales Dashboard") ? "Himalaya Sales Dashboard" : "Fabric (sama dengan Himalaya Sales Dashboard)"} · net DBP CPD OTC · data s/d ${fmtShort(dma.maxDate)}${dmaStore.snapshot ? ` · sync ${new Date(dmaStore.snapshot.syncedAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })}` : ''}` : 'Belum ada data DMA'}>
         {dma ? <>
           <div className="kpi-grid" style={{ marginTop: 0 }}>
             <KpiCard lead label={`Net DBP MTD ${fmtPeriod(dma.period)}`} value={fmtIdr(dma.mtd)} icon={<Wallet size={12} />} />
