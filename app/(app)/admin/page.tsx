@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb, loadDma } from '@/lib/store.ts';
 import { dmaAuth } from '@/lib/dma.ts';
-import { can } from '@/lib/permissions.ts';
+import { can, roleLabel } from '@/lib/permissions.ts';
 import { daysInPeriod, fmtPeriod, periodOf } from '@/lib/dates.ts';
 import { fmtIdr, isWorkingDay, workingDays } from '@/lib/kpi.ts';
 import { userName } from '@/lib/view.ts';
@@ -63,11 +63,11 @@ export default async function AdminPage() {
       <Panel title="Ceklis kunjungan outlet" sub="Dipakai BRM saat log aktivitas Go-to-Market">
         <ChecklistTemplate items={db.settings.visitChecklist} action="admin.visitChecklist" label="Satu item per baris" note="Aktivitas yang sudah dilog tetap menyimpan ceklis lamanya." />
       </Panel>
-      <Panel title="Akun" sub="1 Trade Marketing + 1 BRM per region · salesman tidak login">
+      <Panel title="Akun" sub="1 Trade Marketing + 1 BRM per region (Pusat: NSM) · salesman tidak login">
         <div className="table-wrap"><table className="data">
           <thead><tr><th>Username</th><th>Nama</th><th>Region</th><th className="num">Salesman</th></tr></thead>
           <tbody>{db.users.filter((u) => u.role !== 'salesman').map((u) => <tr key={u.id}>
-            <td><code>{u.username}</code></td><td>{u.name}<br /><small style={{ color: 'var(--muted)' }}>{u.role === 'tm' ? 'Trade Marketing' : 'BRM'}</small></td>
+            <td><code>{u.username}</code></td><td>{u.name}<br /><small style={{ color: 'var(--muted)' }}>{roleLabel(u)}</small></td>
             <td>{db.regions.find((r) => r.id === u.regionId)?.name ?? 'Semua region'}</td>
             <td className="num">{db.users.filter((x) => x.role === 'salesman' && (u.role === 'tm' || x.managerId === u.id)).length}</td>
           </tr>)}</tbody>

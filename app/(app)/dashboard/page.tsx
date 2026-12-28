@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
-import { can, ROLE_LABEL, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
+import { can, roleLabel, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
 import { compliance, isOverdue, kpiFor, orderedOutlets } from '@/lib/analytics.ts';
 import { diffDays, fmtPeriod, periodOf, today } from '@/lib/dates.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
@@ -133,7 +133,7 @@ export default async function DashboardPage() {
       <div className="table-wrap"><table className="data">
         <thead><tr><th>Coach</th><th className="num">Sesi bulan ini</th><th className="num">Action plan tepat waktu</th><th className="num">Overdue</th><th className="num">Feedback ≤ 2 hari</th><th className="num">Rating</th></tr></thead>
         <tbody>{coachRows.map((r) => <tr key={r.c.id}>
-          <td>{r.c.name}<br /><small style={{ color: 'var(--muted)' }}>{ROLE_LABEL[r.c.role]} · {db.regions.find((x) => x.id === r.c.regionId)?.name ?? 'Nasional'}</small></td>
+          <td>{r.c.name}<br /><small style={{ color: 'var(--muted)' }}>{roleLabel(r.c)} · {db.regions.find((x) => x.id === r.c.regionId)?.name ?? 'Nasional'}</small></td>
           <td className="num"><span className={`heat ${heat(r.sessions, 4, 2)}`}>{r.sessions}</span></td>
           <td className="num"><span className={`heat ${heat(r.onTimePct, 70, 50)}`}>{r.onTimePct === null ? '—' : `${r.onTimePct.toFixed(0)}%`}</span></td>
           <td className="num">{r.overdue ? <span className="status overdue">{r.overdue}</span> : 0}</td>

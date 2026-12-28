@@ -11,6 +11,14 @@ export const ROLE_LABEL: Record<Role, string> = {
   salesman: 'Salesman',
 };
 
+/** Region whose manager is the NSM (National Sales Manager) instead of a BRM: Pusat (Key Account). */
+export const NSM_REGION = 'R-PST';
+
+/** Job title as shown: the Pusat manager is the NSM, other regional managers are BRMs. */
+export function roleLabel(u: { role: Role; regionId?: string | null }): string {
+  return u.role === 'brm' && u.regionId === NSM_REGION ? 'NSM' : ROLE_LABEL[u.role];
+}
+
 const MANAGERS: Role[] = ['tm', 'brm'];
 
 export const can = {

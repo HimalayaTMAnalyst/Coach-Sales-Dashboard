@@ -2,7 +2,7 @@ import Image from 'next/image';
 import { redirect } from 'next/navigation';
 import { currentUser, demoPassword } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
-import { ROLE_LABEL } from '@/lib/permissions.ts';
+import { ROLE_LABEL, roleLabel } from '@/lib/permissions.ts';
 import LoginForm from './login-form';
 
 export const dynamic = 'force-dynamic';
@@ -16,7 +16,7 @@ export default async function LoginPage() {
   const demo = [
     pickRole('tm'),
     ...db.users.filter((u) => u.role === 'brm'),
-  ].filter((u) => showDemo && u).map((u) => ({ username: u!.username, label: u!.role === 'brm' ? `BRM ${db.regions.find((r) => r.id === u!.regionId)?.name.split(/[ ,(]/)[0]}` : ROLE_LABEL[u!.role], name: u!.name }));
+  ].filter((u) => showDemo && u).map((u) => ({ username: u!.username, label: u!.role === 'brm' ? `${roleLabel(u!)} ${db.regions.find((r) => r.id === u!.regionId)?.name.split(/[ ,(]/)[0]}` : ROLE_LABEL[u!.role], name: u!.name }));
   return (
     <main className="login-page">
       <section className="login-brand-panel">

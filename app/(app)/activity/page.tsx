@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ChevronLeft, ChevronRight, Search, Star, Target } from 'lucide-react';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
-import { assignableUsers, can, scopeAreaIds, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
+import { assignableUsers, can, roleLabel, scopeAreaIds, scopeSalesmen, scopeUserIds } from '@/lib/permissions.ts';
 import { compliance, isOverdue } from '@/lib/analytics.ts';
 import { addDays, dayName, fmtShort, fmtPeriod, periodOf, today, weekStart } from '@/lib/dates.ts';
 import { fmtIdr, fmtPct } from '@/lib/kpi.ts';
@@ -87,7 +87,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: SP 
         return <Link key={r.id} href={href('outlet', { region: r.id })} className="region-card">
           <p className="eyebrow">{r.code}</p>
           <h3>{r.name}</h3>
-          <small>BRM {brm?.name ?? '—'} · {sls.length} salesman</small>
+          <small>{brm ? roleLabel(brm) : 'BRM'} {brm?.name ?? '—'} · {sls.length} salesman</small>
           <div className="region-stats">
             <span><b>{outlets.length}</b>outlet</span>
             <span><b>{visited}</b>outlet dikunjungi 7 hari</span>

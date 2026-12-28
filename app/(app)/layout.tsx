@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { LogOut, LayoutDashboard, Settings2, User as UserIcon } from 'lucide-react';
 import { requireUser } from '@/lib/auth.ts';
 import { loadDb } from '@/lib/store.ts';
-import { can, ROLE_LABEL } from '@/lib/permissions.ts';
+import { can, roleLabel } from '@/lib/permissions.ts';
 import { buildQuickLog } from '@/lib/view.ts';
 import { diffDays, fmtDate, periodOf, today } from '@/lib/dates.ts';
 import { elapsedWorkingDays, workingDays } from '@/lib/kpi.ts';
@@ -34,7 +34,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <span>Sales Activity & Coaching</span>
           </div>
           <SidebarNav showDashboard={can.viewDashboard(user)} showAdmin={can.admin(user)} />
-          <div className="sidebar-status"><span className="status-dot" /><div><strong>{ROLE_LABEL[user.role]}</strong><small>{scopeLabel}</small></div></div>
+          <div className="sidebar-status"><span className="status-dot" /><div><strong>{roleLabel(user)}</strong><small>{scopeLabel}</small></div></div>
         </aside>
         <main className="workspace">
           <header className="topbar">
@@ -45,10 +45,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <details className="account-menu">
                 <summary className="account-pill" aria-label="Menu akun">
                   <span className="avatar">{initials(user.name)}</span>
-                  <span><strong>{user.name}</strong><small>{ROLE_LABEL[user.role]}</small></span>
+                  <span><strong>{user.name}</strong><small>{roleLabel(user)}</small></span>
                 </summary>
                 <div className="menu">
-                  <div className="who"><strong>{user.name}</strong><small>{ROLE_LABEL[user.role]} · {scopeLabel}</small></div>
+                  <div className="who"><strong>{user.name}</strong><small>{roleLabel(user)} · {scopeLabel}</small></div>
                   {can.viewDashboard(user) && <Link href="/dashboard"><LayoutDashboard size={16} />Management dashboard</Link>}
                   {can.admin(user) && <Link href="/admin"><Settings2 size={16} />Admin & master data</Link>}
                   <Link href="/inbox#settings"><UserIcon size={16} />Jam tenang notifikasi</Link>
