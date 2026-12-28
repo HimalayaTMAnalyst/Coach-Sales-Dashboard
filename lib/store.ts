@@ -10,7 +10,7 @@ import { cache } from 'react';
 import type { AuditEntry, Database, DmaCatalog, DmaStore, Facts, FabricAuthStore } from './types.ts';
 import { attachFacts, emptyFacts } from './facts.ts';
 import { SCHEMA_VERSION } from './types.ts';
-import { buildSeed } from './seed.ts';
+import { BRM_NAMES, buildSeed } from './seed.ts';
 import { periodOf, today } from './dates.ts';
 import { runAlerts } from './alerts.ts';
 import { allocateRegionTargets, hasRegionTargets } from './region-targets.ts';
@@ -103,6 +103,12 @@ async function prepare(db: Database | null, now: string): Promise<{ db: Database
   let dirty = false;
   if (needsSeed(db, now)) {
     db = buildSeed(now, await loadCatalog());
+    dirty = true;
+  }
+  // BRM mapping: existing databases take the real BRM names.
+  if (db!.users.some((u) => u.role === 'brm' && BRM_NAMES[u.username] && u.name !== BRM_NAMES[u.username])) {
+    db = dirty ? db! : cloneWithFacts(db!);
+    for (const u of db.users) if (u.role === 'brm' && BRM_NAMES[u.username]) u.name = BRM_NAMES[u.username];
     dirty = true;
   }
   await withFacts(db!);

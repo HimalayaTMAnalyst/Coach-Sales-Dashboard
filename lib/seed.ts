@@ -23,6 +23,15 @@ const REGION_DEFS = [
   { id: 'R-PST', code: 'PUSAT', name: 'Pusat (Key Account)', brm: 'brm.pusat', areas: [['KAN', 'Key Account Nasional', 1.05]] },
 ] as const;
 
+/** Real BRM per region (BRM mapping). Pusat (Key Account) has none yet: it keeps a generated name. */
+export const BRM_NAMES: Record<string, string> = {
+  'brm.sumatera': 'Herman',
+  'brm.jkt': 'Alif',
+  'brm.jatim': 'Anna',
+  'brm.outer': 'Nur Kholis',
+  'brm.jateng': 'Endah',
+};
+
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => {
@@ -79,7 +88,10 @@ function baseUsers(personName: () => string) {
   };
   const tm = add({ id: 'U-TM', username: 'tm', name: 'Trade Marketing', role: 'tm', managerId: null, regionId: null, areaId: null, channel: null });
   const brms = new Map<string, string>();
-  for (const def of REGION_DEFS) brms.set(def.id, add({ id: `U-BRM-${def.id.slice(2)}`, username: def.brm, name: personName(), role: 'brm', managerId: tm, regionId: def.id, areaId: null, channel: null }));
+  for (const def of REGION_DEFS) {
+    const generated = personName(); // always drawn, so the salesmen's generated names stay the same
+    brms.set(def.id, add({ id: `U-BRM-${def.id.slice(2)}`, username: def.brm, name: BRM_NAMES[def.brm] ?? generated, role: 'brm', managerId: tm, regionId: def.id, areaId: null, channel: null }));
+  }
   return { users, add, brms };
 }
 
