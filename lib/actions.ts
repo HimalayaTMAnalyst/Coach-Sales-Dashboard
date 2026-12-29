@@ -82,7 +82,7 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       const activityId = str(p, 'activityId', false);
       // Visit checklist: only items from the current template are kept.
       const checks = Array.isArray(p.checks) ? db.settings.visitChecklist.filter((c) => (p.checks as unknown[]).includes(c)) : [];
-      // Result and checklist are no longer asked in the quick log; kept when an older client still sends them.
+      // Visits send a result and / or checklist items; other activities may have neither.
       const given = str(p, 'result', false) || (checks.length ? 'Ceklis kunjungan' : '');
       const note = str(p, 'note', false).slice(0, 280) || undefined;
       const photo = typeof p.photo === 'string' && (/^data:image\//.test(p.photo) || /^\/api\/photos\/[\w-]+$/.test(p.photo)) && p.photo.length < 400_000 ? p.photo : undefined;

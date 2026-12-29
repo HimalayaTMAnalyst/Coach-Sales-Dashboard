@@ -4,7 +4,10 @@ import { useState } from 'react';
 import { Camera, Check, LoaderCircle, MapPin } from 'lucide-react';
 import { Sheet, useRuntime } from './runtime';
 import { OutletPicker, type OutletOpt } from './outlet-picker';
-import { ACTIVITY_TYPES, type ActivityType } from '@/lib/types.ts';
+import { ACTIVITY_RESULTS, ACTIVITY_TYPES, type ActivityType } from '@/lib/types.ts';
+
+/** Activities done at an outlet (a visit): they record the visit checklist and a result. */
+const VISIT_TYPES: ActivityType[] = ['outlet_visit', 'new_outlet', 'activation', 'display'];
 
 export interface QuickLogData {
   canLog: boolean;
@@ -49,7 +52,7 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
   presetId?: string;
   /** Opens with this outlet pre-selected (from the outlet page). */
   presetOutletId?: string;
-  initial?: { note?: string };
+  initial?: { result?: string; note?: string; checks?: string[] };
 }) {
   const { run } = useRuntime();
   const todo = presetId ? data.todos.find((t) => t.id === presetId) : undefined;
@@ -57,6 +60,8 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
   const [target, setTarget] = useState(presetOutletId ?? '');
   const [storeName, setStoreName] = useState('');
   const [note, setNote] = useState(initial?.note ?? '');
+  const [result, setResult] = useState(initial?.result ?? '');
+  const [checks, setChecks] = useState<string[]>(initial?.checks ?? []);
   const [photo, setPhoto] = useState<string>();
   const [geo, setGeo] = useState<{ lat: number; lng: number }>();
   const [busy, setBusy] = useState(false);
@@ -64,11 +69,14 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
 
   const isDist = type === 'distributor_followup';
   const isProspect = type === 'new_outlet';
-  const ready = presetId ? true : isProspect ? storeName.trim().length > 1 : Boolean(target);
+  const isVisit = VISIT_TYPES.includes(todo?.type ?? type);
+  const toggleCheck = (c: string) => setChecks(checks.includes(c) ? checks.filter((x) => x !== c) : [...checks, c]);
+  // A visit needs a result or at least one checklist item.
+  const ready = (!isVisit || Boolean(result) || checks.length > 0) && (presetId ? true : isProspect ? storeName.trim().length > 1 : Boolean(target));
 
   async function submit() {
     setBusy(true);
-    const payload: Record<string, unknown> = { note, photo, geo };
+    const payload: Record<string, unknown> = { note, photo, geo, ...(isVisit ? { result, checks } : {}) };
     if (presetId) payload.activityId = presetId;
     else {
       payload.type = type;
@@ -116,7 +124,19 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
             </div>}
       </>}
 
-    <label className="field"><span>{presetId ? 'Catatan singkat' : '3 · Catatan singkat'}</span>
+    {isVisit && data.visitChecklist.length > 0 && <div className="field"><span>Ceklis kunjungan</span>
+      <div className="chips" role="group" aria-label="Ceklis kunjungan">{data.visitChecklist.map((c) => (
+        <button key={c} type="button" className="chip soft check-chip" role="checkbox" aria-checked={checks.includes(c)} aria-pressed={checks.includes(c)} onClick={() => toggleCheck(c)}>
+          <span className="box">{checks.includes(c) && <Check size={12} strokeWidth={3} />}</span>{c}
+        </button>
+      ))}</div>
+    </div>}
+    {isVisit && <div className="field"><span>{presetId ? 'Hasil' : '3 · Hasil'}{checks.length ? ' (opsional)' : ''}</span>
+      <div className="chips">{ACTIVITY_RESULTS.map((r) => (
+        <button key={r} type="button" className="chip soft" aria-pressed={result === r} onClick={() => setResult(result === r ? '' : r)}>{r}</button>
+      ))}</div>
+    </div>}
+    <label className="field"><span>{presetId ? 'Catatan singkat' : isVisit ? '4 · Catatan singkat' : '3 · Catatan singkat'}</span>
       <input value={note} maxLength={280} onChange={(e) => setNote(e.target.value)} placeholder="mis. stok Neem FW tinggal 3 pcs" />
     </label>
     <div className="field"><span>Opsional</span>
