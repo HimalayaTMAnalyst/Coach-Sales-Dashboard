@@ -123,6 +123,8 @@ export interface Activity {
   geo?: { lat: number; lng: number };
   /** Visit-checklist items ticked when the activity was logged (subset of settings.visitChecklist). */
   checks?: string[];
+  /** New outlet prospecting: where the (not yet listed) store sits — region and Sales Dashboard channel. */
+  prospect?: { regionId: string; channel: string };
   loggedAt?: string;
   createdAt: string;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Camera, Check, LoaderCircle, MapPin } from 'lucide-react';
 import { Sheet, useRuntime } from './runtime';
 import { OutletPicker, type OutletOpt } from './outlet-picker';
@@ -59,6 +59,8 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
   const [type, setType] = useState<ActivityType>('outlet_visit');
   const [target, setTarget] = useState(presetOutletId ?? '');
   const [storeName, setStoreName] = useState('');
+  const [prRegion, setPrRegion] = useState(data.defaultRegion ?? data.regions[0]?.id ?? '');
+  const [prChannel, setPrChannel] = useState('');
   const [note, setNote] = useState(initial?.note ?? '');
   const [result, setResult] = useState(initial?.result ?? '');
   const [checks, setChecks] = useState<string[]>(initial?.checks ?? []);
@@ -69,10 +71,17 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
 
   const isDist = type === 'distributor_followup';
   const isProspect = type === 'new_outlet';
+  // Channels of the chosen region (Sales Dashboard names; plain GT / MT only when the region has nothing else).
+  const prChannels = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const o of data.outlets) if (o.regionId === prRegion) count.set(o.channel, (count.get(o.channel) ?? 0) + 1);
+    const named = [...count.keys()].filter((c) => c !== 'GT' && c !== 'MT');
+    return [...count.entries()].filter(([c]) => !named.length || named.includes(c)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c);
+  }, [data.outlets, prRegion]);
   const isVisit = VISIT_TYPES.includes(todo?.type ?? type);
   const toggleCheck = (c: string) => setChecks(checks.includes(c) ? checks.filter((x) => x !== c) : [...checks, c]);
   // A visit needs a result or at least one checklist item.
-  const ready = (!isVisit || Boolean(result) || checks.length > 0) && (presetId ? true : isProspect ? storeName.trim().length > 1 : Boolean(target));
+  const ready = (!isVisit || Boolean(result) || checks.length > 0) && (presetId ? true : isProspect ? storeName.trim().length > 1 && Boolean(prRegion) && Boolean(prChannel) : Boolean(target));
 
   async function submit() {
     setBusy(true);
@@ -80,7 +89,7 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
     if (presetId) payload.activityId = presetId;
     else {
       payload.type = type;
-      if (isProspect) payload.storeName = storeName.trim();
+      if (isProspect) Object.assign(payload, { storeName: storeName.trim(), regionId: prRegion, channel: prChannel });
       else payload[isDist ? 'distributorId' : 'outletId'] = target;
     }
     const r = await run('activity.log', payload, { success: 'Aktivitas tercatat ✓' });
@@ -116,9 +125,20 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
             </select>
           </label>
           : isProspect
-            ? <label className="field"><span>2 · Nama toko</span>
-              <input value={storeName} maxLength={120} onChange={(e) => setStoreName(e.target.value)} placeholder="mis. Toko Sehat Jaya, Jl. Merdeka 12" autoFocus />
-            </label>
+            ? <>
+              <div className="field"><span>2 · Region{data.regions.length === 1 ? ` · ${data.regions[0].name}` : ''}</span>
+                {data.regions.length > 1 && <div className="chips region-tabs" role="radiogroup" aria-label="Region toko">
+                  {data.regions.map((r) => <button key={r.id} type="button" role="radio" className="chip soft" aria-checked={prRegion === r.id} aria-pressed={prRegion === r.id} onClick={() => { setPrRegion(r.id); setPrChannel(''); }}>{r.name}</button>)}
+                </div>}
+                <span className="picker-label" style={{ display: 'block', marginTop: 4 }}>Channel</span>
+                <div className="chips region-tabs" role="radiogroup" aria-label="Channel toko">
+                  {prChannels.map((c) => <button key={c} type="button" role="radio" className="chip soft" aria-checked={prChannel === c} aria-pressed={prChannel === c} onClick={() => setPrChannel(c)}>{c}</button>)}
+                </div>
+              </div>
+              <label className="field"><span>3 · Nama toko</span>
+                <input value={storeName} maxLength={120} onChange={(e) => setStoreName(e.target.value)} placeholder="mis. Toko Sehat Jaya, Jl. Merdeka 12" />
+              </label>
+            </>
             : <div className="field"><span>2 · Outlet{data.regions.length === 1 ? ` · ${data.regions[0].name}` : ''}</span>
               <OutletPicker outlets={data.outlets} regions={data.regions} value={target} onChange={setTarget} defaultRegion={data.defaultRegion} />
             </div>}
@@ -131,12 +151,12 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
         </button>
       ))}</div>
     </div>}
-    {isVisit && <div className="field"><span>{presetId ? 'Hasil' : '3 · Hasil'}{checks.length ? ' (opsional)' : ''}</span>
+    {isVisit && <div className="field"><span>{presetId ? 'Hasil' : `${isProspect ? 4 : 3} · Hasil`}{checks.length ? ' (opsional)' : ''}</span>
       <div className="chips">{ACTIVITY_RESULTS.map((r) => (
         <button key={r} type="button" className="chip soft" aria-pressed={result === r} onClick={() => setResult(result === r ? '' : r)}>{r}</button>
       ))}</div>
     </div>}
-    <label className="field"><span>{presetId ? 'Catatan singkat' : isVisit ? '4 · Catatan singkat' : '3 · Catatan singkat'}</span>
+    <label className="field"><span>{presetId ? 'Catatan singkat' : `${3 + (isVisit ? 1 : 0) + (isProspect ? 1 : 0)} · Catatan singkat`}</span>
       <input value={note} maxLength={280} onChange={(e) => setNote(e.target.value)} placeholder="mis. stok Neem FW tinggal 3 pcs" />
     </label>
     <div className="field"><span>Opsional</span>

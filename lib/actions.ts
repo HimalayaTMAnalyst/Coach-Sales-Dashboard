@@ -2,7 +2,7 @@
 // and audit-logged. The offline queue replays these same commands (deduped by clientId).
 import type { ActivityType, ChecklistItem, CoachingType, Database, PipelineStage, User, WorkStatus } from './types.ts';
 import { ACTIVITY_TYPES } from './types.ts';
-import { actsFor, can, scopeUserIds, scopeAreaIds } from './permissions.ts';
+import { actsFor, can, scopeRegionIds, scopeUserIds, scopeAreaIds } from './permissions.ts';
 import { periodOf } from './dates.ts';
 
 export class ActionError extends Error {
@@ -106,13 +106,24 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       // New outlet prospecting: the store is not in the master yet, its name is typed in.
       const storeName = str(p, 'storeName', false).trim().slice(0, 120);
       if (type === 'new_outlet' && !outletId && !storeName) throw new ActionError('Nama toko wajib diisi.');
+      let prospect: { regionId: string; channel: string } | undefined;
+      let prospectOwner: string | undefined;
+      if (type === 'new_outlet' && !outletId) {
+        const regionId = str(p, 'regionId', false) || user.regionId || '';
+        if (!scopeRegionIds(db, user).has(regionId)) deny('Region di luar scope Anda.');
+        const channel = str(p, 'channel', false).trim().toUpperCase().slice(0, 40);
+        if (!channel) throw new ActionError('Channel wajib dipilih.');
+        prospect = { regionId, channel };
+        // Logged by TM for a region: it lands on that region's manager, so region views show it.
+        prospectOwner = user.regionId === regionId ? user.id : db.users.find((u) => u.role === 'brm' && u.regionId === regionId)?.id;
+      }
       const target = outlet?.name ?? (storeName || db.distributors.find((d) => d.id === distributorId)?.name) ?? 'umum';
       const result = given || 'Tercatat';
       const id = ctx.newId('ACT');
       // The visit belongs to the outlet's salesman; the BRM is recorded as the writer.
       db.activities.push({
-        id, type, outletId, distributorId, assigneeId: outlet?.salesmanId ?? user.id, creatorId: user.id, title: `${ACTIVITY_TYPES[type]} — ${target}`,
-        dueDate: now.slice(0, 10), status: 'done', result, note, photo, geo, checks: checks.length ? checks : undefined, loggedAt: now, createdAt: now,
+        id, type, outletId, distributorId, assigneeId: outlet?.salesmanId ?? prospectOwner ?? user.id, creatorId: user.id, title: `${ACTIVITY_TYPES[type]} — ${target}${prospect ? ` (${prospect.channel})` : ''}`,
+        dueDate: now.slice(0, 10), status: 'done', result, note, photo, geo, checks: checks.length ? checks : undefined, prospect, loggedAt: now, createdAt: now,
       });
       ctx.audit('activity', id, 'log', `ad-hoc: ${result}`);
       return { id };
