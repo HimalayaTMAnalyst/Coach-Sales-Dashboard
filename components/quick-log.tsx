@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Camera, Check, LoaderCircle, MapPin } from 'lucide-react';
 import { Sheet, useRuntime } from './runtime';
 import { OutletPicker, type OutletOpt } from './outlet-picker';
-import { ACTIVITY_RESULTS, ACTIVITY_TYPES, type ActivityType } from '@/lib/types.ts';
+import { ACTIVITY_TYPES, type ActivityType } from '@/lib/types.ts';
 
 export interface QuickLogData {
   canLog: boolean;
@@ -45,35 +45,35 @@ async function compress(file: File): Promise<string> {
 export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial }: {
   data: QuickLogData;
   onClose: () => void;
+  /** Logs this to-do (the "Log" button of a to-do); otherwise a new activity is written. */
   presetId?: string;
-  /** Opens straight in "new activity" mode for this outlet (from the outlet page). */
+  /** Opens with this outlet pre-selected (from the outlet page). */
   presetOutletId?: string;
-  initial?: { result?: string; note?: string; checks?: string[] };
+  initial?: { note?: string };
 }) {
   const { run } = useRuntime();
-  const [mode, setMode] = useState<'todo' | 'adhoc'>(presetOutletId ? 'adhoc' : data.todos.length || !data.canAdhoc ? 'todo' : 'adhoc');
-  const [activityId, setActivityId] = useState(presetId ?? data.todos[0]?.id ?? '');
+  const todo = presetId ? data.todos.find((t) => t.id === presetId) : undefined;
   const [type, setType] = useState<ActivityType>('outlet_visit');
   const [target, setTarget] = useState(presetOutletId ?? '');
-  const [result, setResult] = useState(initial?.result ?? '');
+  const [storeName, setStoreName] = useState('');
   const [note, setNote] = useState(initial?.note ?? '');
-  const [checks, setChecks] = useState<string[]>(initial?.checks ?? []);
   const [photo, setPhoto] = useState<string>();
   const [geo, setGeo] = useState<{ lat: number; lng: number }>();
   const [busy, setBusy] = useState(false);
   const [geoBusy, setGeoBusy] = useState(false);
 
   const isDist = type === 'distributor_followup';
-  const ready = (result || checks.length > 0) && (mode === 'todo' ? activityId : target);
-  const toggleCheck = (c: string) => setChecks(checks.includes(c) ? checks.filter((x) => x !== c) : [...checks, c]);
+  const isProspect = type === 'new_outlet';
+  const ready = presetId ? true : isProspect ? storeName.trim().length > 1 : Boolean(target);
 
   async function submit() {
     setBusy(true);
-    const payload: Record<string, unknown> = { result, note, photo, geo, checks };
-    if (mode === 'todo') payload.activityId = activityId;
+    const payload: Record<string, unknown> = { note, photo, geo };
+    if (presetId) payload.activityId = presetId;
     else {
       payload.type = type;
-      payload[isDist ? 'distributorId' : 'outletId'] = target;
+      if (isProspect) payload.storeName = storeName.trim();
+      else payload[isDist ? 'distributorId' : 'outletId'] = target;
     }
     const r = await run('activity.log', payload, { success: 'Aktivitas tercatat ✓' });
     setBusy(false);
@@ -91,49 +91,32 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
   }
 
   return <Sheet title="Quick log aktivitas" onClose={onClose}>
-    {data.canAdhoc && <div className="tabs" role="tablist">
-      <button role="tab" className={mode === 'todo' ? 'active' : ''} onClick={() => setMode('todo')}>Dari to-do</button>
-      <button role="tab" className={mode === 'adhoc' ? 'active' : ''} onClick={() => setMode('adhoc')}>Aktivitas baru</button>
-    </div>}
+    {presetId
+      ? <div className="field"><span>To-do</span><p style={{ margin: 0, fontWeight: 650 }}>{todo?.title ?? 'To-do'}</p></div>
+      : !data.canAdhoc ? <p className="panel-note">Hanya BRM / Trade Marketing yang dapat mencatat aktivitas.</p>
+      : <>
+        <div className="field"><span>1 · Tipe aktivitas</span>
+          <div className="chips">{(Object.keys(ACTIVITY_TYPES) as ActivityType[]).map((k) => (
+            <button key={k} type="button" className="chip soft" aria-pressed={type === k} onClick={() => { setType(k); setTarget(''); }}>{ACTIVITY_TYPES[k]}</button>
+          ))}</div>
+        </div>
+        {isDist
+          ? <label className="field"><span>2 · Distributor</span>
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">Pilih…</option>
+              {data.distributors.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+          </label>
+          : isProspect
+            ? <label className="field"><span>2 · Nama toko</span>
+              <input value={storeName} maxLength={120} onChange={(e) => setStoreName(e.target.value)} placeholder="mis. Toko Sehat Jaya, Jl. Merdeka 12" autoFocus />
+            </label>
+            : <div className="field"><span>2 · Outlet{data.regions.length === 1 ? ` · ${data.regions[0].name}` : ''}</span>
+              <OutletPicker outlets={data.outlets} regions={data.regions} value={target} onChange={setTarget} defaultRegion={data.defaultRegion} />
+            </div>}
+      </>}
 
-    {mode === 'todo' ? (
-      data.todos.length ? <label className="field"><span>1 · To-do</span>
-        <select value={activityId} onChange={(e) => setActivityId(e.target.value)}>
-          {data.todos.map((t) => <option key={t.id} value={t.id}>{t.dueDate.slice(5)} · {t.title}{t.assignee ? ` (${t.assignee})` : ''}</option>)}
-        </select>
-      </label> : <p className="panel-note">Tidak ada to-do terbuka yang di-assign ke Anda.</p>
-    ) : <>
-      <div className="field"><span>1 · Tipe aktivitas</span>
-        <div className="chips">{(Object.keys(ACTIVITY_TYPES) as ActivityType[]).map((k) => (
-          <button key={k} type="button" className="chip soft" aria-pressed={type === k} onClick={() => { setType(k); setTarget(''); }}>{ACTIVITY_TYPES[k]}</button>
-        ))}</div>
-      </div>
-      {isDist
-        ? <label className="field"><span>Distributor</span>
-          <select value={target} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">Pilih…</option>
-            {data.distributors.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-          </select>
-        </label>
-        : <div className="field"><span>Outlet{data.regions.length === 1 ? ` · ${data.regions[0].name}` : ''}</span>
-          <OutletPicker outlets={data.outlets} regions={data.regions} value={target} onChange={setTarget} defaultRegion={data.defaultRegion} />
-        </div>}
-    </>}
-
-    {data.visitChecklist.length > 0 && <div className="field"><span>Ceklis kunjungan</span>
-      <div className="chips" role="group" aria-label="Ceklis kunjungan">{data.visitChecklist.map((c) => (
-        <button key={c} type="button" className="chip soft check-chip" role="checkbox" aria-checked={checks.includes(c)} aria-pressed={checks.includes(c)} onClick={() => toggleCheck(c)}>
-          <span className="box">{checks.includes(c) && <Check size={12} strokeWidth={3} />}</span>{c}
-        </button>
-      ))}</div>
-    </div>}
-
-    <div className="field"><span>2 · Hasil{checks.length ? ' (opsional)' : ''}</span>
-      <div className="chips">{ACTIVITY_RESULTS.map((r) => (
-        <button key={r} type="button" className="chip soft" aria-pressed={result === r} onClick={() => setResult(r)}>{r}</button>
-      ))}</div>
-    </div>
-    <label className="field"><span>3 · Catatan singkat</span>
+    <label className="field"><span>{presetId ? 'Catatan singkat' : '3 · Catatan singkat'}</span>
       <input value={note} maxLength={280} onChange={(e) => setNote(e.target.value)} placeholder="mis. stok Neem FW tinggal 3 pcs" />
     </label>
     <div className="field"><span>Opsional</span>
@@ -149,7 +132,7 @@ export function QuickLogSheet({ data, onClose, presetId, presetOutletId, initial
       {photo && <img src={photo} alt="Foto aktivitas" className="photo-thumb" style={{ marginTop: 8 }} />}
     </div>
     <div className="form-actions">
-      <button className="btn primary block" disabled={!ready || busy} onClick={submit}>
+      <button className="btn primary block" disabled={!ready || busy || (!presetId && !data.canAdhoc)} onClick={submit}>
         {busy ? <LoaderCircle className="spin" /> : null}Simpan log
       </button>
     </div>

@@ -139,6 +139,14 @@ test('go-to-market: one-tap checkmark, visit checklist, ad-hoc log belongs to th
   assert.equal(logged.creatorId, brm.id);
   const foreign = db.outlets.find((o) => db.users.find((u) => u.id === o.salesmanId)?.managerId !== brm.id)!;
   assert.throws(() => handleAction(ctx(db, brm.id), 'activity.log', { type: 'outlet_visit', outletId: foreign.id, result: 'x' }), /region/);
+  // Quick log without result / checklist; new outlet prospecting takes a typed store name instead of an outlet.
+  const plain = handleAction(ctx(db, brm.id), 'activity.log', { type: 'outlet_visit', outletId: outlet.id, note: 'stok aman' }) as { id: string };
+  assert.equal(db.activities.find((a) => a.id === plain.id)!.result, 'Tercatat');
+  const pros = handleAction(ctx(db, brm.id), 'activity.log', { type: 'new_outlet', storeName: 'Toko Sehat Jaya' }) as { id: string };
+  const prospect = db.activities.find((a) => a.id === pros.id)!;
+  assert.equal(prospect.outletId, null);
+  assert.match(prospect.title, /Toko Sehat Jaya/);
+  assert.throws(() => handleAction(ctx(db, brm.id), 'activity.log', { type: 'new_outlet', storeName: ' ' }), /Nama toko/);
 });
 
 test('outlet mapping: BRM moves an outlet to another salesman of its region, open to-dos follow', () => {

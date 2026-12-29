@@ -81,7 +81,7 @@ export function TodoList({ items, showAssignee, empty, visitChecklist = [] }: { 
       presetId={open.id}
       onClose={() => setOpen(null)}
       data={{ canLog: true, canAdhoc: false, canCoach: false, todos: [{ id: open.id, title: open.title, dueDate: open.dueDate, type: open.type }], outlets: [], regions: [], distributors: [], visitChecklist }}
-      initial={{ result: open.result === 'Selesai' ? '' : open.result, note: open.note, checks: open.checks }}
+      initial={{ note: open.note }}
     />}
   </>;
 }

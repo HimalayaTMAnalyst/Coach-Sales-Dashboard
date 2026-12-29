@@ -60,9 +60,6 @@ export default async function AdminPage() {
     </div>
 
     <div className="grid-2 even">
-      <Panel title="Ceklis kunjungan outlet" sub="Dipakai BRM saat log aktivitas Go-to-Market">
-        <ChecklistTemplate items={db.settings.visitChecklist} action="admin.visitChecklist" label="Satu item per baris" note="Aktivitas yang sudah dilog tetap menyimpan ceklis lamanya." />
-      </Panel>
       <Panel title="Akun" sub="1 Trade Marketing + 1 BRM per region (Pusat: NSM) · salesman tidak login">
         <div className="table-wrap"><table className="data">
           <thead><tr><th>Username</th><th>Nama</th><th>Region</th><th className="num">Salesman</th></tr></thead>

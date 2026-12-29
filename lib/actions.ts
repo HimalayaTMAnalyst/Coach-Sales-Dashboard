@@ -82,7 +82,8 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       const activityId = str(p, 'activityId', false);
       // Visit checklist: only items from the current template are kept.
       const checks = Array.isArray(p.checks) ? db.settings.visitChecklist.filter((c) => (p.checks as unknown[]).includes(c)) : [];
-      const result = str(p, 'result', checks.length === 0) || 'Ceklis kunjungan';
+      // Result and checklist are no longer asked in the quick log; kept when an older client still sends them.
+      const given = str(p, 'result', false) || (checks.length ? 'Ceklis kunjungan' : '');
       const note = str(p, 'note', false).slice(0, 280) || undefined;
       const photo = typeof p.photo === 'string' && (/^data:image\//.test(p.photo) || /^\/api\/photos\/[\w-]+$/.test(p.photo)) && p.photo.length < 400_000 ? p.photo : undefined;
       const geo = p.geo && typeof p.geo === 'object' ? { lat: Number((p.geo as Payload).lat), lng: Number((p.geo as Payload).lng) } : undefined;
@@ -90,7 +91,8 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
         const a = db.activities.find((x) => x.id === activityId);
         if (!a) throw new ActionError('To-do tidak ditemukan.', 404);
         if (!canWorkOn(a)) deny();
-        Object.assign(a, { status: 'done', result, note, photo, geo, checks: checks.length ? checks : undefined, loggedAt: now });
+        const result = given || (a.result && a.result !== 'Selesai' ? a.result : 'Tercatat');
+        Object.assign(a, { status: 'done', result, note, photo, geo, checks: checks.length ? checks : a.checks, loggedAt: now });
         ctx.audit('activity', a.id, 'log', result);
         return { id: a.id };
       }
@@ -101,7 +103,11 @@ export function handleAction(ctx: Ctx, action: string, p: Payload): unknown {
       const distributorId = str(p, 'distributorId', false) || null;
       const outlet = outletId ? db.outlets.find((o) => o.id === outletId) : undefined;
       if (outletId && (!outlet || !inScope.has(outlet.salesmanId))) deny('Outlet di luar region Anda.');
-      const target = outlet?.name ?? db.distributors.find((d) => d.id === distributorId)?.name ?? 'umum';
+      // New outlet prospecting: the store is not in the master yet, its name is typed in.
+      const storeName = str(p, 'storeName', false).trim().slice(0, 120);
+      if (type === 'new_outlet' && !outletId && !storeName) throw new ActionError('Nama toko wajib diisi.');
+      const target = outlet?.name ?? (storeName || db.distributors.find((d) => d.id === distributorId)?.name) ?? 'umum';
+      const result = given || 'Tercatat';
       const id = ctx.newId('ACT');
       // The visit belongs to the outlet's salesman; the BRM is recorded as the writer.
       db.activities.push({
